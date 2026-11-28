@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.0.1
+
+Performance release; no schema or behaviour change of the configuration modules.
 
 ### Faster ONT refresh: scoped bridge-port discovery
 
