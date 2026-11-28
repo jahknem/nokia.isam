@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Faster isam_equipment reads (overview refresh)
+
+- `isam_equipment` reads the whole resource node by node (`info configure equipment
+  <node> flat` for shelf, slot, applique, protection-group, diagnostics sfp,
+  protection-element, rack, external-link-assign, external-link-host, envbox, isam)
+  instead of `info configure equipment flat`, which also renders every ONT's
+  configuration (the `equipment_onts` family, not parsed here). ISAM-HOST-01 (FX-8, GPON):
+  72.5 s to 8.7 s device time; the same facts read through Ansible 83.7 s to 17.5 s.
+- Read-only evidence on four device types (lab FX-8, ISAM-HOST-01, ISAM-HOST-01 7330 FTTN,
+  ISAM-HOST-01 FX-4): the node reads hold exactly the whole read's lines of these nodes,
+  and the parsed facts are identical (also through the real connection on the lab and
+  ISAM-HOST-01). The whole read only adds fan-tray and replan, which this family does not
+  parse. On a near-empty MSAN the node reads cost about one second more.
+- If any node read fails (for example a release without one of the nodes), the previous
+  whole read is used, so no node is ever lost. A unit test keeps the node list in step
+  with the template's parsers.
+
 ## 1.0.1
 
 Performance release; no schema or behaviour change of the configuration modules.
