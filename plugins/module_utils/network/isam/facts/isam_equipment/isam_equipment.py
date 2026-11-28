@@ -6,6 +6,8 @@ __metaclass__ = type
 
 import shlex
 
+from ansible.module_utils.connection import ConnectionError
+
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.common import (
     iter_cli_fields,
 )
@@ -22,6 +24,35 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.rm_templat
     EQUIPMENT_VALUE_FIELDS,
     Isam_equipmentTemplate,
 )
+
+
+# The whole resource, read node by node. 'info configure equipment flat' also renders the
+# configuration of every ONT, which is the equipment_onts family and not parsed here; the
+# device generates it slowly: on ISAM-HOST-01 (FX-8, GPON) that one command took 72.5 s for
+# 516 KB, its eleven equipment nodes 8.7 s. Measured 2026-11-29 (read-only) on four device
+# types (lab FX-8, ISAM-HOST-01, ISAM-HOST-01 7330 FTTN, ISAM-HOST-01 FX-4): the node reads hold
+# exactly the whole read's lines of these nodes, and the parsed facts are identical. The
+# whole read additionally lists fan-tray and replan, which this family does not parse
+# (replan is equipment_replan). The tuple is every node the template parses (a test keeps
+# it in step with the parsers).
+EQUIPMENT_NODES = (
+    "shelf", "slot", "applique", "protection-group", "diagnostics sfp", "protection-element", "rack",
+    "external-link-assign", "external-link-host", "envbox", "isam",
+)
+WHOLE_READ = "info configure equipment flat"
+
+
+def read_equipment_nodes(connection):
+    """The whole resource from its nodes; the previous whole read if any node read fails
+    (for example a release without one of the nodes), so the result never loses a node."""
+    replies = []
+    for node in EQUIPMENT_NODES:
+        try:
+            reply = unwrap_response(connection.get("info configure equipment %s flat" % node))
+        except ConnectionError:
+            return connection.get(WHOLE_READ)
+        replies.append(reply or "")
+    return "\n".join(replies)
 
 
 class Isam_equipmentFacts(object):
@@ -48,7 +79,7 @@ class Isam_equipmentFacts(object):
 
     def get_config(self, connection):
         """The whole resource, or only the instances named in config (targeted gathering)."""
-        return get_targeted_config(self._module, connection, "isam_equipment", "info configure equipment flat", {
+        return get_targeted_config(self._module, connection, "isam_equipment", read_equipment_nodes, {
             "shelves": "info configure equipment shelf %s flat",
             "slots": "info configure equipment slot %s flat detail",
             "appliques": "info configure equipment applique %s flat",

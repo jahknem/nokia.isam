@@ -1,4 +1,13 @@
+import re
 from pathlib import Path
+
+from ansible.module_utils.connection import ConnectionError
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.isam_equipment.isam_equipment import (
+    EQUIPMENT_NODES,
+)
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.rm_templates.isam_equipment import (
+    Isam_equipmentTemplate,
+)
 from ansible_collections.nokia.isam.plugins.modules import isam_facts
 from ansible_collections.nokia.isam.tests.unit.compat.mock import patch
 
@@ -55,17 +64,51 @@ class TestIsamFactsModule(TestIsamModule):
 
             def get(self, command):
                 self.commands.append(command)
-                return output
+                return output if command == "info configure equipment slot flat" else ""
 
         connection = EquipmentConn()
         self.get_resource_connection_facts.return_value = connection
         set_module_args(dict(gather_subset=["!all"], gather_network_resources=["isam_equipment"], gather_configuration=False))
         result = self.execute_module(changed=False)
-        self.assertEqual(connection.commands, ["info configure equipment flat"])
+        # Node by node, never the whole read that also renders every ONT.
+        self.assertEqual(connection.commands, ["info configure equipment %s flat" % node for node in EQUIPMENT_NODES])
         self.assertEqual(result["ansible_facts"]["ansible_network_resources"]["isam_equipment"], {
             "slots": [dict(id="lt:1/1/5", planned_type="fglt-b", unlock=True,
                            capab_profile="fttu_lt", operational_mode="gpon")],
         })
+
+    def test_isam_facts_equipment_falls_back_to_the_whole_read(self):
+        output = (Path(__file__).parents[4] / "fixtures/equipment/slot-flat-detail/output.txt").read_text()
+
+        class OldReleaseConn:
+            def __init__(self):
+                self.commands = []
+
+            def get(self, command):
+                self.commands.append(command)
+                if command == "info configure equipment rack flat":
+                    raise ConnectionError("invalid token")
+                if command == "info configure equipment flat":
+                    return output
+                # Earlier node replies that must not survive the fallback.
+                return "configure equipment slot lt:1/1/9 planned-type ndlt-f unlock"
+
+        connection = OldReleaseConn()
+        self.get_resource_connection_facts.return_value = connection
+        set_module_args(dict(gather_subset=["!all"], gather_network_resources=["isam_equipment"], gather_configuration=False))
+        result = self.execute_module(changed=False)
+        self.assertEqual(connection.commands[-1], "info configure equipment flat")
+        # Only the whole read's data: the partial node replies before the failure are dropped.
+        self.assertEqual([slot["id"] for slot in result["ansible_facts"]["ansible_network_resources"]["isam_equipment"]["slots"]],
+                         ["lt:1/1/5"])
+
+    def test_equipment_nodes_cover_every_parsed_node(self):
+        parsed = set()
+        for parser in Isam_equipmentTemplate.PARSERS:
+            match = re.match(r"\^configure\\sequipment\\s((?:[a-z-]+)(?:\\s(?:sfp))?)", parser["getval"].pattern)
+            self.assertIsNotNone(match, parser["getval"].pattern)
+            parsed.add(match.group(1).replace("\\s", " "))
+        self.assertEqual(parsed, set(EQUIPMENT_NODES))
 
     def test_isam_facts_bridges_port_vlan(self):
         class BridgeConn:
