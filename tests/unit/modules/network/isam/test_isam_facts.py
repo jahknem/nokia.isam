@@ -88,14 +88,19 @@ class TestIsamFactsModule(TestIsamModule):
                 self.commands.append(command)
                 if command == "info configure equipment rack flat":
                     raise ConnectionError("invalid token")
-                return output if command == "info configure equipment flat" else ""
+                if command == "info configure equipment flat":
+                    return output
+                # Earlier node replies that must not survive the fallback.
+                return "configure equipment slot lt:1/1/9 planned-type ndlt-f unlock"
 
         connection = OldReleaseConn()
         self.get_resource_connection_facts.return_value = connection
         set_module_args(dict(gather_subset=["!all"], gather_network_resources=["isam_equipment"], gather_configuration=False))
         result = self.execute_module(changed=False)
         self.assertEqual(connection.commands[-1], "info configure equipment flat")
-        self.assertEqual(result["ansible_facts"]["ansible_network_resources"]["isam_equipment"]["slots"][0]["id"], "lt:1/1/5")
+        # Only the whole read's data: the partial node replies before the failure are dropped.
+        self.assertEqual([slot["id"] for slot in result["ansible_facts"]["ansible_network_resources"]["isam_equipment"]["slots"]],
+                         ["lt:1/1/5"])
 
     def test_equipment_nodes_cover_every_parsed_node(self):
         parsed = set()
