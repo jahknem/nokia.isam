@@ -81,6 +81,89 @@ The local unit, compile, lint, typecheck, documentation, and artifact gates
 pass. The complete tox matrix still requires a clean environment with the
 `ansible.netcommon` Galaxy collection installed.
 
+### Family boundaries follow the CLI tree (planned, breaking: 2.0.0)
+
+Found 2026-11-29 while speeding up `isam_equipment` (#39). Nothing here changes
+behaviour; it changes names and ownership so a family maps to the CLI nodes a user sees
+under `configure <node> <Tab>`.
+
+- **`isam_equipment` claims a parent node it does not own.** `configure equipment` has
+  16 children: `isam_equipment` models 11 of them (12 once #40 adds `fan-tray`): shelf, slot,
+  applique, protection-group, protection-element, rack, diagnostics sfp,
+  external-link-assign, external-link-host, envbox, isam; `ont` is
+  `isam_equipment_onts`, `replan` is `isam_equipment_replan`; `rssiprof` and `sfpe1t1`
+  are modelled by none. Plan: rename to a name for what it holds (proposal
+  `isam_equipment_hardware`) so every family under `configure equipment` is a sibling
+  named by the node it owns; keep `isam_equipment` one minor cycle as a deprecated
+  alias with a warning; model `rssiprof`/`sfpe1t1` where they fit. Consumers to migrate
+  (the caller): argspec schema, `canonical_view.py` (planned card types), config view, object
+  details, read activity, stored observations (read under both names or migrate).
+- **One CLI node, two families:** `configure system security ssh` -- `isam_system`
+  models `ssh enable`/`telnet enable`, `isam_system_security` models `ssh
+  server-profile`/`access`/`sftp-user`. No SSH line is modelled twice, but the node has
+  two owners. Plan: move `security ssh/telnet enable` into `isam_system_security` with
+  the same deprecation path.
+- **One line, two families:** `configure system security welcome-banner` is modelled by
+  both `isam_system` (`rm_templates/system.py`) and `isam_system_security`. A change set
+  naming both families could write it twice or contradict itself. Plan: one owner
+  (`isam_system_security`, where the rest of `system security` lives), the other keeps a
+  deprecated read-only alias for one cycle.
+- **Rule for new families:** a family is named by the node(s) it owns; a parent node is
+  not a family name when its children are families of their own. Settings that sit
+  directly on a parent (`configure qos <attr>`) belong to a `<parent>_global` family
+  (`isam_qos_global`, `isam_pon_global`, `isam_vlan_global`).
+
+### Whole reads that include other families (audit 2026-11-29)
+
+ISAM `info` has no depth limit: `info configure <parent> flat` returns every child
+node, also those owned by other families. A family that owns only child nodes can read
+them one by one (`isam_equipment` since #39: ISAM-HOST-01 72.5 s to 8.7 s; `isam_qos_global`
+for every section but `general`; `isam_xdsl_profiles`). A family with settings directly
+on the parent cannot; it pays for its siblings (read-only, device time):
+
+| Family (own settings) | Whole read | Other families in it | ISAM-HOST-01 | ISAM-HOST-01 |
+|---|---|---|---|---|
+| `isam_system` (`id`, `max-lt-link-speed`, ...) | `info configure system flat` | `system security` | 13.7 s (security 13.4 s) | 1.8 s |
+| `isam_pon_global` (`pwrbrst-mode`, `range-mode`) | `info configure pon flat` | `pon interface` | 6.5 s (interfaces 6.6 s) | 0.8 s |
+| `isam_vlan_global` | `info configure vlan flat` | `vlan id` | 0.3 s | 0.4 s |
+| `isam_l2cp` (`partition-type`) | `info configure l2cp flat` | `l2cp session`, `user-port` | 0.1 s | 0.1 s |
+| `isam_qos_global` (`general`) | `info configure qos flat` | interface, profiles, tca, maps | only with `general` | |
+
+Planned: **serve child families from a parent read in the same run.** When one
+`isam_read`/refresh reads a parent family and one of its child families, the child is
+parsed from the parent's reply instead of a second device read (e.g. `pon_global` +
+`pon_interfaces`, `system` + `system_security`). Requires the child's completeness
+rule (terminator per reply) to hold for the shared reply.
+
+### One registry of family reads for facts and topology discovery (planned)
+
+Today the same device reads are written down several times: in each facts class
+(`get_config`), in `topology/family_reads.FAMILY_READS` and in `topology/discovery`
+source descriptors (`targeted.TARGETED_GATHER` only maps sections to identity fields,
+not commands). An improvement to one (such as the node
+reads of `isam_equipment`) does not reach the others: discovery still reads
+`info configure equipment flat` for racks, shelves, cards and appliques (72.5 s on
+ISAM-HOST-01), though cards need only the `slot` node (0.55 s).
+
+Plan:
+
+1. Each facts class exports its reads as data: its node commands (node -> command) and
+   its whole reader (callable). A small shared helper reads a set of nodes with the
+   collection's unsupported-node and fallback rules (generalising
+   `isam_equipment.read_equipment_nodes` and `isam_qos_global._get_full_config`).
+2. Discovery source descriptors name `(family, node)` instead of a command string:
+   `card` -> `("isam_equipment", "slot")`, `shelf` -> `shelf`, `applique` ->
+   `applique`, `uni` -> `("ethernet_onts", whole)`. A source may name several nodes:
+   `rack` needs `rack` **and** `shelf`, because discovery also derives racks without a
+   configuration line of their own from the shelf identities (`discovery.py`,
+   implicit racks); each reply keeps its own completeness check. port-table sources name
+   the operational subset (`interface_status`). `source_reads` resolves the command
+   through the registry, keeps its own completeness and absence proof (terminator,
+   unsupported, absent) per reply, and still caches one reply per command per run.
+3. A test fails when a discovery source or `FAMILY_READS` entry carries a raw
+   `info configure` string for a family that has a registry entry, so reads cannot drift
+   apart again.
+
 ## Explicit Limitations
 
 - `nokia.isam.cli_config` supports `config` only.
