@@ -36,6 +36,18 @@ NODE_READS = {
     "isam_equipment": dict((node, "info configure equipment %s flat" % node) for node in EQUIPMENT_NODES),
 }
 
+# family -> {section of the family's facts: the CLI node whose read holds it}. This is what a
+# caller may ask for with 'sections' (isam_equipment state=gathered, isam_read 'section'
+# without ids): every instance of that section, reading only its node.
+SECTION_NODES = {
+    "isam_equipment": {
+        "shelves": "shelf", "slots": "slot", "appliques": "applique", "protection_groups": "protection-group",
+        "diagnostics_sfp": "diagnostics sfp", "protection_elements": "protection-element", "racks": "rack",
+        "external_link_assigns": "external-link-assign", "external_link_hosts": "external-link-host",
+        "envbox": "envbox", "isam": "isam", "fan_tray": "fan-tray",
+    },
+}
+
 WHOLE_READS = {
     "isam_equipment": "info configure equipment flat",
     "ethernet_onts": "info configure ethernet ont flat",
@@ -61,12 +73,52 @@ def _unwrap(data):
     return data[0] if isinstance(data, tuple) else data
 
 
-def read_nodes(connection, family):
-    """The whole family from its nodes, joined in registry order; the family's whole
-    read if any node read fails (for example a release without one of the nodes), so
-    the result never loses a node."""
+def section_names(family):
+    """The sections of a node-read family that can be asked for by name; () for others."""
+    return tuple(SECTION_NODES.get(family, ()))
+
+
+def resolve_sections(family, requested):
+    """The sections a ``sections`` selection names, in registry order, or None for all.
+
+    Same idiom as gather_subset / gather_network_resources of the network facts modules:
+    names add, ``all`` adds every section, ``!name`` removes one; a selection of only
+    exclusions starts from all. Raises ValueError for an unknown name, a family without
+    named sections or a selection that is empty."""
+    known = section_names(family)
+    if not known:
+        raise ValueError("%s has no named sections" % family)
+    if not requested:
+        return None
+    if not isinstance(requested, (list, tuple)) or not all(isinstance(item, str) for item in requested):
+        raise ValueError("sections must be a list of names")
+    if "!all" in requested:
+        raise ValueError("!all would select nothing; name the sections to read instead")
+    names = [item[1:] if item.startswith("!") else item for item in requested]
+    unknown = sorted(set(name for name in names if name != "all" and name not in known))
+    if unknown:
+        raise ValueError("unknown %s section(s): %s (known: all, %s; exclude with !name)"
+                         % (family, ", ".join(unknown), ", ".join(known)))
+    chosen = set()
+    positive = [item for item in requested if not item.startswith("!")]
+    chosen = set(known) if (not positive or "all" in positive) else set(positive)
+    chosen -= set(item[1:] for item in requested if item.startswith("!"))
+    if not chosen:
+        raise ValueError("the sections selection %s names no section" % list(requested))
+    return [name for name in known if name in chosen]
+
+
+def read_nodes(connection, family, sections=None):
+    """The family from its nodes, joined in registry order; the family's whole read if any
+    node read fails (for example a release without one of the nodes), so the result never
+    loses a node. With ``sections`` only the nodes of those sections are read; the fallback
+    then returns more than was asked for, and the caller keeps only what it asked for."""
+    nodes = list(NODE_READS[family])
+    if sections is not None:
+        wanted = set(SECTION_NODES[family][name] for name in sections)
+        nodes = [node for node in nodes if node in wanted]
     replies = []
-    for node in NODE_READS[family]:
+    for node in nodes:
         try:
             reply = _unwrap(connection.get(node_command(family, node)))
         except ConnectionError:
