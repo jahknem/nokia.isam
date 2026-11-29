@@ -33,6 +33,11 @@ from .graph import node_key
 from .identity import DEPTHS, UnknownIdentity, _vlan_suffix, decode, numeric, parent_of
 
 DISCOVERY_VERSION = 1
+# Probed results (docs/probed-enumeration.md) carry version 2: read_scope 'probed' and the
+# field 'bound' ('rule': the upper bound of the children comes from a rule, every child was
+# confirmed by its own read). Every other result stays version 1, byte for byte.
+PROBED_DISCOVERY_VERSION = 2
+DISCOVERY_VERSIONS = (DISCOVERY_VERSION, PROBED_DISCOVERY_VERSION)
 
 # relation -> (command template, read_scope).  read_scope is the true breadth of
 # the source read: "device" (whole MSAN) or "family" (whole resource family).
@@ -61,8 +66,13 @@ def utc_now():
 
 
 def result(kind, identity, child_kind, status, children=(), command=None,
-           collected_at=None, error=None, source="collection", read_scope=None):
-    """One direct-neighbor enumeration result, JSON-compatible and fail-closed."""
+           collected_at=None, error=None, source="collection", read_scope=None,
+           unconfirmed=None, bound=None, rule_drift=None):
+    """One direct-neighbor enumeration result, JSON-compatible and fail-closed.
+
+    Optional fields, present only when given: ``unconfirmed`` (a failed probed relation:
+    the expected children no read confirmed), ``bound`` ('rule' on probed results) and
+    ``rule_drift`` (a whole-source read disagreed with the rule)."""
     if kind in ("bridge_port", "vlan_port") and isinstance(identity, (tuple, list)):
         identity = tuple(identity)
     _validate_parent(kind, identity)
@@ -77,8 +87,13 @@ def result(kind, identity, child_kind, status, children=(), command=None,
         raise ValueError("A failed enumeration cannot report children")
     if status == "ok" and not command:
         raise ValueError("A successful enumeration must name its read command")
-    if status == "ok" and read_scope not in ("device", "family", "scoped"):
+    if status == "ok" and read_scope not in ("device", "family", "scoped", "probed"):
         raise ValueError("A successful enumeration must record its read scope")
+    probed = read_scope == "probed"
+    if probed != (bound == "rule") and (status == "ok" or bound is not None):
+        raise ValueError("A probed enumeration is bound by its rule, and only a probed one")
+    if unconfirmed is not None and (status == "ok" or not probed):
+        raise ValueError("Only a failed probed enumeration names unconfirmed children")
     if status != "ok" and not error:
         raise ValueError("A failed enumeration must report its reason")
     identities = []
@@ -100,9 +115,9 @@ def result(kind, identity, child_kind, status, children=(), command=None,
         if parent_of(*decoded) != (kind, identity):
             raise UnknownIdentity("Child %s does not belong to %s %s" % (child_identity, kind, identity))
         identities.append(child_identity)
-    return {
+    record = {
         "schema_version": SCHEMA_VERSION,
-        "discovery_version": DISCOVERY_VERSION,
+        "discovery_version": PROBED_DISCOVERY_VERSION if probed else DISCOVERY_VERSION,
         "parent": node_key(kind, identity),
         "child_kind": child_kind,
         "status": status,
@@ -113,6 +128,15 @@ def result(kind, identity, child_kind, status, children=(), command=None,
         "error": error,
         "source": source,
     }
+    if bound is not None:
+        record["bound"] = bound
+    if unconfirmed is not None:
+        record["unconfirmed"] = sorted(set(unconfirmed))
+    if rule_drift is not None:
+        if not isinstance(rule_drift, dict) or set(rule_drift) != {"expected", "found"}:
+            raise ValueError("rule_drift names the expected and the found count")
+        record["rule_drift"] = {"expected": int(rule_drift["expected"]), "found": int(rule_drift["found"])}
+    return record
 
 
 def parse_ont_status(output, pon, command=None, read_scope="device"):
@@ -382,6 +406,18 @@ def _scoped_source(kind, child_kind, identity):
     scoped = dict(source)  # type: dict
     scoped["command"] = str(source["command"]) % (address,)
     return scoped
+
+
+def probed_adapter(kind, child_kind):
+    """The probed source of a relation (topology/probes.py), or None: the per-child read
+    template and read_scope 'probed'. Whether a rule applies to a parent is decided by
+    the caller with the context; this is only the source's name."""
+    from .probes import CARD_PORT_KINDS, PROBE_COMMAND, PORT_PREFIX
+
+    if (kind == "card" and child_kind in CARD_PORT_KINDS) or (kind, child_kind) == ("ont_slot", "uni"):
+        return {"command": PROBE_COMMAND % (PORT_PREFIX[child_kind] + "%s"), "read_scope": "probed",
+                "kind": "probed", "evidence": "rule_probed"}
+    return None
 
 
 def _validate_parent(kind, identity):
@@ -824,7 +860,7 @@ def _hashable(identity):
 
 
 def _attach_one(item, nodes, edges, evidence, incoming):
-    if item.get("schema_version") != SCHEMA_VERSION or item.get("discovery_version") != DISCOVERY_VERSION:
+    if item.get("schema_version") != SCHEMA_VERSION or item.get("discovery_version") not in DISCOVERY_VERSIONS:
         raise ValueError("Unsupported discovery result version")
     parent = item["parent"]
     key = (parent, item["child_kind"])
@@ -835,12 +871,20 @@ def _attach_one(item, nodes, edges, evidence, incoming):
     parent_node = nodes[parent]
     checked = result(parent_node["kind"], parent_node["identity"], item["child_kind"], item["status"],
                      item["children"], item.get("command"), item["collected_at"], item.get("error"),
-                     item.get("source", "collection"), item.get("read_scope"))
+                     item.get("source", "collection"), item.get("read_scope"),
+                     item.get("unconfirmed"), item.get("bound"), item.get("rule_drift"))
+    if checked["discovery_version"] != item["discovery_version"]:
+        raise ValueError("Discovery result version does not match its read scope")
     if item["status"] == "ok":
-        declared = adapter_for(parent_node["kind"], item["child_kind"])
-        scoped = adapter_for(parent_node["kind"], item["child_kind"], parent_node["identity"])
+        adapters = [adapter_for(parent_node["kind"], item["child_kind"]),
+                    adapter_for(parent_node["kind"], item["child_kind"], parent_node["identity"])]
+        probed = probed_adapter(parent_node["kind"], item["child_kind"])
+        if probed is not None:
+            # The rule itself cannot be checked here (no context); the record says the
+            # children are rule-bounded, and result() checked their shape and parent.
+            adapters.append(probed)
         if not any(item["command"] == adapter["command"] and item["read_scope"] == adapter["read_scope"]
-                   for adapter in (declared, scoped)):
+                   for adapter in adapters):
             raise ValueError("Discovery result does not match the declared enumeration source")
     evidence[key] = checked
     if item["status"] == "ok":
@@ -906,7 +950,10 @@ def coverage(graph, kind, identity, now=None, max_age_seconds=300, collected_sin
             elif not _is_fresh(item, freshness):
                 missing.append(dict(relation, reason="discovery_stale"))
             else:
-                ok.append(dict(relation, read_scope=item.get("read_scope")))
+                entry = dict(relation, read_scope=item.get("read_scope"))
+                if item.get("bound"):
+                    entry["bound"] = item["bound"]
+                ok.append(entry)
                 for child in item["children"]:
                     pending.append(node_key(child_kind, child))
         # Cached children are traversed for reporting, but without fresh evidence

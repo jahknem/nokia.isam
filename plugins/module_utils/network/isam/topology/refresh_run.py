@@ -33,9 +33,12 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology i
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.discovery import _validate_parent, result
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.identity import UnknownIdentity
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.source_reads import (
+    ENUMERATIONS,
+    _key,
     enumerate_request,
+    plan_round,
     prepare,
-    scoped_allowed,
+    rule_reader,
 )
 
 # A refresh never loops forever: discovery has as many rounds as the object model is
@@ -125,12 +128,16 @@ def configuration_results(module, connection, sources, reads):
     return results, stats
 
 
-def run(module, root, sections=None, allow_broad_read=False, data=False):
+def run(module, root, sections=None, allow_broad_read=False, data=False, enumeration="source"):
     """The refresh outcome of ``root`` (kind, identity) plus run statistics.
 
     ``sections``: a partial refresh (see refresh.wanted_sections). ``data``: keep the
     configuration read results in the outcome (``reads``), credentials removed.
+    ``enumeration``: 'source' (default, every relation from its declared source), 'probed'
+    or 'auto' (docs/probed-enumeration.md).
     """
+    if enumeration not in ENUMERATIONS:
+        raise ValueError("enumeration must be one of %s" % ", ".join(ENUMERATIONS))
     refresh.wanted_sections(sections)  # unknown names fail before any read
     _validate_parent(*root)  # so does an invalid root (UnknownIdentity)
     started = time.time()
@@ -146,7 +153,9 @@ def run(module, root, sections=None, allow_broad_read=False, data=False):
     context_results, _status = read_all(module, refresh.context_reads(root))
     context = refresh.context_from(context_results)
 
-    discovery, rounds = [], 0
+    rule_for = rule_reader(sources, connection, enumeration,
+                           context.get("cards") if context.get("read") else {})
+    discovery, rounds, probes = [], 0, 0
     while True:
         requests, _unimplemented = refresh.discovery_requests(root, discovery, context, sections)
         if not requests:
@@ -154,9 +163,13 @@ def run(module, root, sections=None, allow_broad_read=False, data=False):
         rounds += 1
         if rounds > MAX_ROUNDS:
             raise RefreshNotConverged("discovery did not converge in %d rounds" % MAX_ROUNDS)
-        scoped = scoped_allowed([(r["kind"], r["identity"], r["child_kind"]) for r in requests])
+        triples = [(r["kind"], r["identity"], r["child_kind"]) for r in requests]
+        scoped, rules, probed = plan_round(triples, sources, enumeration, rule_for)
         for request in requests:
-            prepared = prepare(request["kind"], request["identity"], request["child_kind"], scoped)
+            key = _key((request["kind"], request["identity"], request["child_kind"]))
+            prepared = prepare(request["kind"], request["identity"], request["child_kind"], scoped,
+                               rule=rules.get(key), probe=key in probed, fallback=enumeration == "auto")
+            probes += len(rules[key]) if key in probed else 0
             try:
                 found = enumerate_request(sources, connection, prepared, allow_broad_read)
             except UnknownIdentity:
@@ -188,11 +201,17 @@ def run(module, root, sections=None, allow_broad_read=False, data=False):
                                max_age_seconds=int(finished - started) + 5,
                                collected_since=_utc(started - 1), context=context, sections=sections)
     outcome["discovery"] = discovery
+    drift = [dict(parent=item["parent"], child_kind=item["child_kind"], **item["rule_drift"])
+             for item in discovery if item.get("rule_drift")]
+    if drift:
+        outcome["rule_drift"] = drift
     outcome["stats"] = {
         "seconds": round(finished - started, 1),
         "discovery_rounds": rounds,
         "discovery_requests": len(discovery),
         "source_reads": len(sources),
+        "probed_relations": sum(1 for item in discovery if item.get("read_scope") == "probed"),
+        "probes": probes,
         "configuration_reads": len(reads),
         "family_reads": read_stats["family_reads"],
         "targeted_reads": read_stats["targeted_reads"],

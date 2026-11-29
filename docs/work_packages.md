@@ -172,7 +172,7 @@ now decoded as a shelf-owned card; the alarm control unit's two-part address is 
 through the LT card's slot-dropping parent rule. This also lets card discovery read the
 whole slot node on those MSANs instead of failing on the ACU line.
 
-### Probed enumeration for card ports and UNIs (accepted, not implemented)
+### Probed enumeration for card ports and UNIs (implemented, opt-in)
 
 Card → ports (`show interface port`, 68 s on ISAM-HOST-01) and ONT slot → UNI
 (`info configure ethernet ont flat`, 26 s) read a whole source for one parent. Design:
