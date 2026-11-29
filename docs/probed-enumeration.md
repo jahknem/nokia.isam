@@ -161,9 +161,11 @@ probe. The probe gets its own reader:
 - A relation whose whole source is already in the round's `sources` cache is never
   probed: one `show interface port` read serves every card port relation of the round,
   and one `info configure ethernet ont flat` read serves every UNI relation.
-- Over budget, only the probed relations fall back to their whole source. The scoped
-  reads are decided as today. Probed relations go first, smallest first, until the budget
-  is used.
+- Order within the budget: the scoped reads are planned first, exactly as today (all
+  scoped parents up to `SCOPED_MAX_PARENTS` 32, else none). Their reads are taken from the
+  64. The probed relations then use what remains, smallest first. A probed relation that
+  does not fit reads its whole source. So probing never takes a scoped read away, and the
+  scoped decision is the same as in `source` mode.
 - The plan of a round (which relations probe, which are scoped, which read the whole
   source) is made once, by the caller that holds `sources` (`refresh_run`, or
   `isam_topology_discovery` for its one batch). It is passed to `discovery_requests` and
@@ -171,7 +173,12 @@ probe. The probe gets its own reader:
   replaces the three separate `scoped_allowed` calls when probing is on.
 - A relation the probes left unconfirmed, in `auto` mode, falls back to its whole source in
   the same round (one read), so `auto` gives a definite answer. In `probed` mode it stays
-  an `error` (`expected_child_missing`).
+  an `error` (`expected_child_missing`). For the fallback:
+  - the plan's `read_scope: probed` was the first attempt only; the result records the
+    scope, command and evidence of the read actually used, and its `collected_at` is the
+    time of the whole-source read;
+  - without `allow_broad_read` the whole source cannot be read; the result then stays the
+    probed `error` with `expected_child_missing` and `unconfirmed`, not `unsupported`.
 - The per-probe time through the persistent connection is an estimate: about 0.23 s for
   scoped reads on the lab. It is measured in the equivalence run.
 
@@ -184,6 +191,12 @@ probe. The probe gets its own reader:
 - A difference is reported in a new outcome field `rule_drift` (`isam_refresh`) and a field
   of the same name on the discovery result (`isam_topology_discovery`): parent, child
   kind, expected count, found count. These are counts and identities only.
+- The field is additive and present only when a drift is found. Without a drift, results
+  are byte for byte today's, also in `source` mode. A version 1 result that carries
+  `rule_drift` still passes `result()` and `_attach_one` (its re-validation passes
+  `rule_drift` through, as `unconfirmed` and `bound`).
+- Drift needs the rule: `isam_topology_discovery` without a planned type (card ports) or
+  without the slot line (UNIs) cannot compute it and omits the field.
 - Enforcement is manual. A drift on a probed type means the rule in `cards.py` (or the
   slot rule) is wrong, and the fix is a code change that removes or corrects the rule.
   the caller surfaces `rule_drift` from its periodic full reads.
@@ -264,9 +277,13 @@ complete-source semantics.
   probe.
 - **`rule_drift`:** reported after a whole-source read that disagrees with the rule, for
   card ports and for UNIs; absent when they agree.
-- **Default unchanged:** with `enumeration: source`, the requests, the results (version 1)
-  and `SCOPED_MAX_PARENTS` are exactly today's.
-- **`auto` fallback:** an unconfirmed relation reads its whole source in the same round.
+- **Default unchanged:** with `enumeration: source` and no rule drift, the requests, the
+  results (version 1) and `SCOPED_MAX_PARENTS` are exactly today's. A version 1 result
+  with `rule_drift` passes `attach_discovery`.
+- **`auto` fallback:** an unconfirmed relation reads its whole source in the same round,
+  and the result records that read's scope and time; without `allow_broad_read` it stays
+  the probed error.
+- **Budget order:** scoped reads planned as in `source` mode first, probes in the rest.
 
 ## Decisions (user, 2026-11-29)
 
