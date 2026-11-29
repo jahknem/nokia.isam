@@ -210,8 +210,6 @@ def run(module, root, sections=None, allow_broad_read=False, data=False, enumera
         "discovery_rounds": rounds,
         "discovery_requests": len(discovery),
         "source_reads": len(sources),
-        "probed_relations": sum(1 for item in discovery if item.get("read_scope") == "probed"),
-        "probes": probes,
         "configuration_reads": len(reads),
         "family_reads": read_stats["family_reads"],
         "targeted_reads": read_stats["targeted_reads"],
@@ -219,6 +217,11 @@ def run(module, root, sections=None, allow_broad_read=False, data=False, enumera
         "reference_rounds": reference_rounds,
         "ids_read": sum(len(read.get("ids") or []) for read in reads),
     }
+    if enumeration != "source":
+        # Only with probing on, so a default run's statistics stay as before. 'probes' counts
+        # the planned probes; repeated commands are read once (source_reads).
+        outcome["stats"]["probed_relations"] = sum(1 for item in discovery if item.get("read_scope") == "probed")
+        outcome["stats"]["probes"] = probes
     if data:
         outcome["reads"] = results
     return outcome

@@ -21,10 +21,12 @@
 - `rule_drift`: a whole-source read of a relation with a rule that found another number
   of children than the rule expects (outcome of `isam_refresh`, field of the discovery
   record). Present only when there is a drift.
-- `isam_topology_discovery` takes the card's `planned_type` (top level or per request)
-  as the rule input; an ONT slot's line is read with one slot read.
-- With `enumeration: source` nothing changes: same reads, version 1 records, same scoped
-  limit (32 parents).
+- `isam_topology_discovery` takes the card's `planned_type` (top level, as the default for
+  every card request, or per request; conflicting types for one card fail) as the rule
+  input; an ONT slot's line is read with one slot read, counted against the budget.
+- With probing on, `isam_refresh` statistics add `probed_relations` and `probes`.
+- With `enumeration: source` nothing changes: same reads, version 1 records, same
+  statistics, same scoped limit (32 parents).
 
 ### `equipment_onts`: read only the sections you need
 

@@ -164,6 +164,7 @@ def plan_round(requests, sources, enumeration, rule_for):
     triples = [(r[0], r[1], r[2]) for r in requests]
     scoped = scoped_allowed(triples)
     rules, probed = {}, set()
+    slot_reads_before = getattr(rule_for, "slot_reads", 0)
     for triple in triples:
         rule = rule_for(*triple)
         if rule:
@@ -171,7 +172,8 @@ def plan_round(requests, sources, enumeration, rule_for):
     if enumeration == "source" or not rules:
         return scoped, rules, probed
     scoped_reads = len({_key((k, i, "")) for k, i, c in triples if (k, c) in SCOPED_SOURCES}) if scoped else 0
-    budget = PROBE_BUDGET - scoped_reads
+    # The slot-line reads this round made to find its UNI rules are reads of the budget too.
+    budget = PROBE_BUDGET - scoped_reads - (getattr(rule_for, "slot_reads", 0) - slot_reads_before)
     candidates = []
     for triple in triples:
         rule = rules.get(_key(triple))
@@ -219,6 +221,11 @@ def rule_reader(sources, connection, enumeration, planned_types):
         if fields is None and enumeration != "source":
             command = SLOT_LINE_COMMAND % identity
             if command not in sources:
+                # Slot-line reads count against the round's budget (plan_round); past it a
+                # slot has no rule and its UNIs come from the whole source.
+                if rule_for.slot_reads >= PROBE_BUDGET:
+                    return None
+                rule_for.slot_reads += 1
                 try:
                     sources[command] = (connection().get(command), "ok", utc_now())
                 except Exception as exc:
@@ -226,6 +233,7 @@ def rule_reader(sources, connection, enumeration, planned_types):
             fields = slot_line_fields(text_of(command), identity)
         return expected_unis(identity, *fields) if fields else None
 
+    rule_for.slot_reads = 0
     return rule_for
 
 

@@ -277,3 +277,58 @@ def test_the_discovery_module_probes_a_card_with_its_planned_type_only(monkeypat
     result = run_module(monkeypatch, "isam_topology_discovery", dict(args, allow_broad_read=True),
                         answer_by_prefix({"show interface port": discovery_port_table(PONS)}))
     assert result["discovery"]["read_scope"] == "device"
+
+
+# --- review follow-ups ------------------------------------------------------------------------
+
+def test_a_probed_record_is_dated_by_its_oldest_probe(monkeypatch):
+    stamps = iter("2026-11-29T10:00:%02dZ" % n for n in range(16))
+    monkeypatch.setattr(source_reads, "utc_now", lambda: next(stamps))
+    assert probe(every_pon())["collected_at"] == "2026-11-29T10:00:00Z"
+
+
+def test_a_probe_read_this_run_is_reused_not_sent_again():
+    sources = {PON_TEMPLATE % "1/1/5/1": (port_table("pon:1/1/5/1"), "ok", "2026-11-29T00:00:00Z")}
+    device = every_pon()
+    probe(device, sources=sources)
+    assert PON_TEMPLATE % "1/1/5/1" not in device.sent and len(device.sent) == 15
+
+
+def test_rule_drift_compares_identities_not_only_counts():
+    shifted = PONS[1:] + ["1/1/5/17"]  # 16 ports, one of them not the rule's
+    request = source_reads.prepare("card", CARD, "pon", rule=PONS)
+    item = source_reads.enumerate_request({}, lambda: Device({"show interface port": discovery_port_table(shifted)}),
+                                          request, True)
+    assert item["rule_drift"] == {"expected": 16, "found": 16}
+
+
+def test_slot_line_reads_count_against_the_budget_and_stop_at_it():
+    slots = ["1/1/5/1/%d/1" % n for n in range(1, 41)]
+    replies = dict((source_reads.SLOT_LINE_COMMAND % s,
+                    "configure equipment ont slot %s planned-card-type ethernet plndnumdataports 1\n#----" % s)
+                   for s in slots)
+    device = Device(replies)
+    rule_for = source_reads.rule_reader({}, lambda: device, "probed", {})
+    triples = [("ont_slot", s, "uni") for s in slots]
+    _scoped, rules, probed = source_reads.plan_round(triples, {}, "probed", rule_for)
+    # 40 slot reads + 40 probes > 64: the reads are counted, so not every relation is probed.
+    assert rule_for.slot_reads == 40 and len(rules) == 40 and len(probed) == 24
+    capped = source_reads.rule_reader({}, lambda: device, "probed", {})
+    capped.slot_reads = source_reads.PROBE_BUDGET
+    assert capped("ont_slot", "1/1/5/2/1/1", "uni") is None
+
+
+def test_default_statistics_are_unchanged_and_probing_adds_its_own(monkeypatch):
+    source, _sent = card_refresh(monkeypatch, "source")
+    assert "probes" not in source["refresh"]["stats"] and "probed_relations" not in source["refresh"]["stats"]
+
+
+def test_the_top_level_planned_type_applies_to_batch_requests_and_conflicts_fail(monkeypatch):
+    replies = dict((PON_TEMPLATE % pon, port_table("pon:" + pon)) for pon in PONS)
+    args = {"requests": [{"kind": "card", "identity": CARD, "child_kind": "pon"}], "enumeration": "probed",
+            "planned_type": "fglt-b"}
+    result = run_module(monkeypatch, "isam_topology_discovery", args, answer_by_prefix(replies))
+    assert result["discoveries"][0]["read_scope"] == "probed"
+    args["requests"].append({"kind": "card", "identity": CARD, "child_kind": "pon", "planned_type": "nelt-b"})
+    result = run_module(monkeypatch, "isam_topology_discovery", args, answer_by_prefix(replies))
+    assert result.get("failed") and "conflicting planned_type" in result["msg"]

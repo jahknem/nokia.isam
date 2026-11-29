@@ -82,7 +82,7 @@ options:
         choices: [rack, shelf, card, applique, ont, ont_slot, uni, pon, xdsl_line, ethernet_port, cage, bonding_group,
                   lag, channel_pair, transceiver, bridge_port, vlan_port, uplink]
       planned_type:
-        description: As I(planned_type), for this request.
+        description: As I(planned_type), for this request (overrides the top-level I(planned_type)).
         type: str
   planned_type:
     description:
@@ -307,9 +307,15 @@ def main():
         {"kind": params["kind"], "identity": params["identity"], "child_kind": params["child_kind"],
          "planned_type": params["planned_type"]}]
     enumeration = params["enumeration"]
-    # The planned type of a card is the rule input for its ports; without one, no rule.
-    planned = dict((item["identity"], item["planned_type"]) for item in wanted
-                   if item["kind"] == "card" and item.get("planned_type"))
+    # The planned type of a card is the rule input for its ports; without one, no rule. The
+    # top-level planned_type applies to every card request that names none.
+    planned = {}
+    for item in wanted:
+        card_type = item.get("planned_type") or params["planned_type"]
+        if item["kind"] != "card" or not card_type:
+            continue
+        if planned.setdefault(item["identity"], card_type) != card_type:
+            module.fail_json(msg="conflicting planned_type for card %s" % item["identity"], changed=False)
 
     # Read-only: enumeration never changes the device, so check mode reads like a normal run.
     connections = []
