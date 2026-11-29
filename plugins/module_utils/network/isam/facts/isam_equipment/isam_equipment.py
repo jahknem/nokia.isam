@@ -32,12 +32,11 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.rm_templat
 # 516 KB, its eleven equipment nodes 8.7 s. Measured 2026-11-29 (read-only) on four device
 # types (lab FX-8, ISAM-HOST-01, ISAM-HOST-01 7330 FTTN, ISAM-HOST-01 FX-4): the node reads hold
 # exactly the whole read's lines of these nodes, and the parsed facts are identical. The
-# whole read additionally lists fan-tray and replan, which this family does not parse
-# (replan is equipment_replan). The tuple is every node the template parses (a test keeps
+# whole read additionally lists replan, which is equipment_replan. The tuple is every node the template parses (a test keeps
 # it in step with the parsers).
 EQUIPMENT_NODES = (
     "shelf", "slot", "applique", "protection-group", "diagnostics sfp", "protection-element", "rack",
-    "external-link-assign", "external-link-host", "envbox", "isam",
+    "external-link-assign", "external-link-host", "envbox", "isam", "fan-tray",
 )
 WHOLE_READ = "info configure equipment flat"
 
@@ -114,6 +113,7 @@ class Isam_equipmentFacts(object):
             "external_link_hosts": list(parsed.get("external_link_hosts", {}).values()),
             "envbox": parsed.get("envbox", {}),
             "isam": parsed.get("isam", {}),
+            "fan_tray": parsed.get("fan_tray", {}),
         }
 
         # Attributes at their device default are not reported, also when printed as a value.
@@ -179,6 +179,7 @@ class Isam_equipmentFacts(object):
                 "configure equipment external-link-host ",
                 "configure equipment envbox",
                 "configure equipment isam",
+                "configure equipment fan-tray",
             )):
                 flat_config.extend(self._split_subregion_line(line))
                 continue
@@ -236,12 +237,12 @@ class Isam_equipmentFacts(object):
         resource = tokens[2]
         if resource == "diagnostics":  # configure equipment diagnostics sfp <id>
             depth = 5
-        elif resource in ("envbox", "isam"):  # no identity
+        elif resource in ("envbox", "isam", "fan-tray"):  # no identity
             depth = 3
         else:  # protection-element / rack / external-link-assign / external-link-host <id>
             depth = 4
         prefix = " ".join(tokens[:depth])
-        value_fields = ("rssi-prof-id", "rssi-state", "redcy-ctrl-status", "description", "remote", "direction")
+        value_fields = ("rssi-prof-id", "rssi-state", "redcy-ctrl-status", "description", "remote", "direction", "fanmode")
         commands = []
         for negate, key, value in iter_cli_fields(tokens[depth:], bool_fields=("enable-supervise",), value_fields=value_fields):
             suffix = ("no " if negate else "") + key

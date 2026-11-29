@@ -118,6 +118,12 @@ class Isam_equipmentArgs(object):  # pylint: disable=R0903
                         "description": {"type": "str"},
                     },
                 },
+                "fan_tray": {
+                    "type": "dict",
+                    "options": {
+                        "fanmode": {"type": "str", "choices": ["auto", "eco", "protect", "classic"]},
+                    },
+                },
             },
         },
         "running_config": {"type": "str"},

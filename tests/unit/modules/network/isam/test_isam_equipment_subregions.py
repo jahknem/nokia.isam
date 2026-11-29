@@ -87,3 +87,51 @@ class TestIsamEquipmentSubregions(TestIsamModule):
         result = self.execute_module(changed=True)
         assert "configure equipment rack 1 no description" in result["commands"]
         assert "configure equipment envbox no enable-supervise" in result["commands"]
+
+    # configure equipment fan-tray [ fanmode <auto|eco|protect|classic> ]: no 'no' form.
+    def _device(self, text):
+        class FakeConn:
+            def __init__(self):
+                self.commands = []
+
+            def get(self, cmd):
+                self.commands.append(cmd)
+                return text if cmd in ("info configure equipment fan-tray flat", "info configure equipment flat") else ""
+        connection = FakeConn()
+        self.get_resource_connection_facts.return_value = connection
+        return connection
+
+    def test_fan_tray_parsed_and_rendered(self):
+        set_module_args(dict(running_config="configure equipment fan-tray fanmode classic\n", state="parsed"), ignore_provider_arg)
+        assert self.execute_module(changed=False)["parsed"]["fan_tray"] == {"fanmode": "classic"}
+        set_module_args(dict(state="rendered", config={"fan_tray": {"fanmode": "eco"}}), ignore_provider_arg)
+        assert self.execute_module(changed=False)["rendered"] == ["configure equipment fan-tray fanmode eco"]
+
+    def test_fan_tray_gathered_from_its_node(self):
+        connection = self._device("configure equipment fan-tray fanmode classic\n")
+        set_module_args(dict(state="gathered"), ignore_provider_arg)
+        assert self.execute_module(changed=False)["gathered"]["fan_tray"] == {"fanmode": "classic"}
+        assert "info configure equipment fan-tray flat" in connection.commands
+
+    def test_fan_tray_merged_changes_and_is_idempotent(self):
+        self._device("configure equipment fan-tray fanmode classic\n")
+        set_module_args(dict(state="merged", config={"fan_tray": {"fanmode": "auto"}}), ignore_provider_arg)
+        assert self.execute_module(changed=True)["commands"] == ["configure equipment fan-tray fanmode auto"]
+        set_module_args(dict(state="merged", config={"fan_tray": {"fanmode": "classic"}}), ignore_provider_arg)
+        self.execute_module(changed=False)
+
+    def test_fan_tray_deleted_and_overridden_leave_it_alone(self):
+        # The device has no 'no fanmode' and no documented default: nothing to send.
+        self._device("configure equipment fan-tray fanmode classic\n")
+        set_module_args(dict(state="deleted", config={"fan_tray": {}}), ignore_provider_arg)
+        self.execute_module(changed=False)
+        set_module_args(dict(state="deleted"), ignore_provider_arg)
+        assert not [c for c in self.execute_module()["commands"] if "fan-tray" in c]
+        set_module_args(dict(state="overridden", config={"racks": [{"id": "1", "description": "Row-A"}]}), ignore_provider_arg)
+        assert self.execute_module(changed=True)["commands"] == ["configure equipment rack 1 description Row-A"]
+        set_module_args(dict(state="overridden", config={"fan_tray": {"fanmode": "eco"}}), ignore_provider_arg)
+        assert "configure equipment fan-tray fanmode eco" in self.execute_module(changed=True)["commands"]
+
+    def test_fan_tray_rejects_unknown_modes(self):
+        set_module_args(dict(state="rendered", config={"fan_tray": {"fanmode": "turbo"}}), ignore_provider_arg)
+        self.execute_module(failed=True)
