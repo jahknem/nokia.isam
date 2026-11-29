@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Non-LT card refresh planning
+
+- Refresh planning no longer raises `NotEncodable` for NT, VLT or ACU cards on
+  sections that require a bare LT-card identity. Such sections are explicitly
+  listed as `identity_not_applicable`, not as absent. Equipment slot reads keep
+  the original card identity; missing discovery evidence still prevents a
+  complete refresh.
+
 ### ACU slot identity
 
 - The documented `acu:<rack>/<shelf>` equipment slot is now a shelf-owned `card`.

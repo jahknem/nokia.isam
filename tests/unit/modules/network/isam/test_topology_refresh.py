@@ -112,6 +112,50 @@ def test_a_pon_qos_entry_is_addressed_with_its_prefix_and_a_uni_entry_bare():
 
 # -- ONT ------------------------------------------------------------------------
 
+@pytest.mark.parametrize("identity", ["nt-a", "nt-b", "vlt:2/3/63", "acu:2/3"])
+def test_non_lt_cards_exclude_lt_only_sections_without_claiming_absence(identity):
+    root = ("card", identity)
+    excluded = refresh.not_applicable(*root, None)
+    lt_only = {(r, s) for r, s, decoder in refresh.applicable_sections("card") if decoder == "lt_card"}
+    assert lt_only
+    assert all(excluded["%s.%s" % pair] == "identity_not_applicable" for pair in lt_only)
+    reads, needs = refresh.configuration_reads([root])
+    assert not needs
+    assert not (lt_only & {(r["resource"], r["section"]) for r in reads})
+    equipment = next(r for r in reads if r["resource"] == "isam_equipment" and r["section"] == "slots")
+    assert equipment["ids"] == [identity]
+    outcome = refresh.evaluate(root, [], answer(reads), now=NOW)
+    assert not outcome["complete"]  # Unread child relations are still gaps.
+    assert outcome["gaps"]
+    for resource, section in lt_only:
+        assert {"kind": "card", "identity": identity, "name": "%s.%s" % (resource, section),
+                "reason": "identity_not_applicable"} in outcome["not_applicable"]
+    assert not (lt_only & {(r["resource"], r["section"]) for r in outcome["sections"]})
+
+
+def test_mixed_card_reads_keep_lt_sections_and_group_equipment_by_original_identity():
+    identities = ["lt:2/3/5", "nt-a", "nt-b", "vlt:2/3/63", "acu:2/3"]
+    reads, needs = refresh.configuration_reads([("card", identity) for identity in identities])
+    assert not needs
+    lt_only = {(r, s) for r, s, decoder in refresh.applicable_sections("card") if decoder == "lt_card"}
+    for read in reads:
+        if (read["resource"], read["section"]) in lt_only:
+            assert read["ids"] == ["2/3/5"]
+            assert read["meta"]["objects"] == {"2/3/5": [["card", "lt:2/3/5"]]}
+    equipment = next(r for r in reads if r["resource"] == "isam_equipment" and r["section"] == "slots")
+    assert equipment["ids"] == sorted(identities)
+    assert equipment["meta"]["objects"] == {identity: [["card", identity]] for identity in identities}
+
+
+def test_lt_cards_keep_their_lt_only_section_reads():
+    reads, _ = refresh.configuration_reads([("card", "lt:2/3/5")])
+    lt_only = {(r, s) for r, s, decoder in refresh.applicable_sections("card") if decoder == "lt_card"}
+    assert lt_only
+    for read in reads:
+        if (read["resource"], read["section"]) in lt_only:
+            assert read["ids"] == ["2/3/5"]
+    assert lt_only <= {(r["resource"], r["section"]) for r in reads}
+
 def test_ont_refresh_is_complete_when_every_section_is_present_or_confirmed_absent():
     root = ("ont", ONT)
     result = full_round(root, ont_discovery(), absent={("ntp_onts", "config", ONT)})
