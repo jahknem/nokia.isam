@@ -208,8 +208,9 @@ options:
         description:
           - Fan tray settings (C(configure equipment fan-tray)).
           - The device has no C(no) form for C(fanmode) and the reference documents no default, so
-            C(deleted) and C(overridden) leave the device's value unchanged; only a C(fanmode) given in
-            I(config) is sent. The device lists the setting only when it is set.
+            C(deleted) never sends it, and C(replaced)/C(overridden) leave the device's value unchanged
+            when I(config) has no C(fanmode); a C(fanmode) given in I(config) is sent. The device lists
+            the setting only when it is set.
         type: dict
         suboptions:
           fanmode:
@@ -229,7 +230,7 @@ options:
   state:
     description:
     - The state the configuration should be left in.
-    - With C(gathered) and I(config), only the instances named in I(config) are read from the device, selected by C(shelves[].id), C(slots[].id), C(appliques[].id), C(protection_groups[].id), C(diagnostics_sfp[].id), C(protection_elements[].id), C(racks[].id), C(external_link_assigns[].id) and C(external_link_hosts[].id) (targeted gathering). The C(envbox), C(isam) and C(fan_tray) settings blocks are read whole. Other fields are ignored and absent instances are not returned; an instance with only default values is read with C(flat detail) and returned with its identity only, and C(read_outcomes) reports each named instance present or confirmed absent where the device allows it. Without I(config) the whole resource is read.
+    - With C(gathered) and I(config), only the instances named in I(config) are read from the device, selected by C(shelves[].id), C(slots[].id), C(appliques[].id), C(protection_groups[].id), C(diagnostics_sfp[].id), C(protection_elements[].id), C(racks[].id), C(external_link_assigns[].id) and C(external_link_hosts[].id) (targeted gathering). The C(envbox), C(isam) and C(fan_tray) settings blocks are not selectors: a targeted read does not read or return them; they are read with the whole resource (I(config) naming only settings blocks, or no I(config)). Other fields are ignored and absent instances are not returned; an instance with only default values is read with C(flat detail) and returned with its identity only, and C(read_outcomes) reports each named instance present or confirmed absent where the device allows it. Without I(config) the whole resource is read.
     - With C(deleted) and I(config), only the sections and instances named in I(config) are deleted or reset; other sections are left alone. Without I(config) everything is deleted.
     type: str
     choices: [merged, replaced, overridden, deleted, gathered, rendered, parsed]
