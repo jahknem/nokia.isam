@@ -86,6 +86,8 @@ def test_discovery_and_refresh_reads_come_from_the_registry():
     for commands in owned.values():
         registry |= commands
     registry |= set(node_reads.WHOLE_READS.values())
+    # The 'flat detail' form of a registry read (node_reads.detail_command) is the registry's too.
+    registry |= {node_reads.detail_command(command) for command in set(registry) if command.endswith(" flat")}
     for where, command in _discovery_commands():
         node = _cli_node(command)
         if command in registry or node is None:
