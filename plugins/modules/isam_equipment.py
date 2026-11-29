@@ -204,6 +204,22 @@ options:
           description:
             description: ISAM description.
             type: str
+      fan_tray:
+        description:
+          - Fan tray settings (C(configure equipment fan-tray)).
+          - The device has no C(no) form for C(fanmode) and the reference documents no default, so
+            C(deleted) and C(overridden) leave the device's value unchanged; only a C(fanmode) given in
+            I(config) is sent. The device lists the setting only when it is set.
+        type: dict
+        suboptions:
+          fanmode:
+            description:
+              - Applied fan speed mode. C(auto) uses predefined thermal margins, C(eco) minimal margins,
+                C(protect) wider margins, C(classic) a fixed speed without software control.
+              - Effective only with intelligent fan packs (7302, 7330 ISAM FTTN, 7360 ISAM); traditional fan
+                packs always run C(classic).
+            type: str
+            choices: [auto, eco, protect, classic]
   running_config:
     description:
       - 'Device-native running configuration for parsed state.'
@@ -213,7 +229,7 @@ options:
   state:
     description:
     - The state the configuration should be left in.
-    - With C(gathered) and I(config), only the instances named in I(config) are read from the device, selected by C(shelves[].id), C(slots[].id), C(appliques[].id), C(protection_groups[].id), C(diagnostics_sfp[].id), C(protection_elements[].id), C(racks[].id), C(external_link_assigns[].id) and C(external_link_hosts[].id) (targeted gathering). The C(envbox) and C(isam) settings blocks are read whole. Other fields are ignored and absent instances are not returned; an instance with only default values is read with C(flat detail) and returned with its identity only, and C(read_outcomes) reports each named instance present or confirmed absent where the device allows it. Without I(config) the whole resource is read.
+    - With C(gathered) and I(config), only the instances named in I(config) are read from the device, selected by C(shelves[].id), C(slots[].id), C(appliques[].id), C(protection_groups[].id), C(diagnostics_sfp[].id), C(protection_elements[].id), C(racks[].id), C(external_link_assigns[].id) and C(external_link_hosts[].id) (targeted gathering). The C(envbox), C(isam) and C(fan_tray) settings blocks are read whole. Other fields are ignored and absent instances are not returned; an instance with only default values is read with C(flat detail) and returned with its identity only, and C(read_outcomes) reports each named instance present or confirmed absent where the device allows it. Without I(config) the whole resource is read.
     - With C(deleted) and I(config), only the sections and instances named in I(config) are deleted or reset; other sections are left alone. Without I(config) everything is deleted.
     type: str
     choices: [merged, replaced, overridden, deleted, gathered, rendered, parsed]

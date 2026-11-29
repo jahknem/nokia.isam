@@ -58,6 +58,7 @@ class Isam_equipment(IsamResourceModule):
         self.singleton_parsers = {
             "envbox": ["envbox.enable_supervise"],
             "isam": ["isam.description"],
+            "fan_tray": ["fan_tray.fanmode"],
         }
         self.want = self._normalize_config(self.want)
         self.have = self._normalize_config(self.have)
@@ -99,6 +100,12 @@ class Isam_equipment(IsamResourceModule):
                 continue
             wantd = want.get(section) or {}
             haved = have.get(section) or {}
+            if section == "fan_tray":
+                # No 'no' form and no documented default: only a wanted fanmode is sent;
+                # deleted and overridden without one leave the device's value as it is.
+                if self.state != "deleted" and wantd.get("fanmode") is not None:
+                    self._compare_entry(wantd, haved, parsers)
+                continue
             if self.state == "merged":
                 wantd = dict_merge(haved, wantd)
             if self.state == "deleted":

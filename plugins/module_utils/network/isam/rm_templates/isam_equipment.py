@@ -199,6 +199,19 @@ class Isam_equipmentTemplate(NetworkTemplate):
                 "isam": {"description": "{{ description }}"},
             },
         },
+        # configure equipment fan-tray [ fanmode <auto|eco|protect|classic> ] (Equipment
+        # Configuration Commands 5.19). No 'no' form and no documented default: the device
+        # prints the line only when set (ISAM-HOST-01/ISAM-HOST-01: classic; nothing on the lab
+        # and ISAM-HOST-01, also with detail), so there is nothing to remove.
+        {
+            "name": "fan_tray.fanmode",
+            "compval": "fanmode",
+            "getval": re.compile(r"^configure\sequipment\sfan-tray\sfanmode\s(?P<fanmode>\S+)$"),
+            "setval": "configure equipment fan-tray fanmode {{ fanmode }}",
+            "result": {
+                "fan_tray": {"fanmode": "{{ fanmode }}"},
+            },
+        },
     ]
     # fmt: on
 

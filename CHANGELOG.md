@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### isam_equipment: fan tray mode
+
+- New settings block `fan_tray.fanmode` (`auto`, `eco`, `protect`, `classic`) for
+  `configure equipment fan-tray fanmode` (Equipment Configuration Commands 5.19). It was
+  listed by the device but modelled by no family. The device has no `no` form and the
+  reference documents no default, so `deleted` and `overridden` leave the value as it is;
+  only a `fanmode` given in `config` is sent. Read with the other equipment nodes (now
+  twelve). Read-only: ISAM-HOST-01 reports `classic`, the lab and ISAM-HOST-01 list nothing;
+  all other facts unchanged.
+
 ### Faster isam_equipment reads (overview refresh)
 
 - `isam_equipment` reads the whole resource node by node (`info configure equipment
