@@ -1,6 +1,6 @@
 # Probed enumeration: expected children, each confirmed by its own read (design)
 
-Status: proposed, not implemented. Read-only evidence from ISAM-HOST-01 (FX-8, GPON, 1281
+Status: accepted (decisions below), not implemented. Read-only evidence from ISAM-HOST-01 (FX-8, GPON, 1281
 ONTs) and ISAM-LAB-01 (lab: GPON fglt-b, xDSL ndlt-f, Ethernet nelt-b, vectoring
 ndps-c), 2026-11-29. Revised after an independent review against `origin/main`.
 
@@ -235,9 +235,9 @@ complete-source semantics.
   probe.
 - **`rule_drift`:** reported after a whole-source read that disagrees with the rule.
 
-## Decisions needed
+## Decisions (user, 2026-11-29)
 
-1. Accept the rule as the upper bound for card ports and UNIs, within the limits above?
-2. Default `source` until the caller accepts version 2 and runs drift checks (recommended,
-   per review), or `auto` immediately?
-3. Budget: 64 per round, shared with the scoped reads?
+1. The rule is accepted as the upper bound for card ports and UNIs, within the limits above.
+2. The default is `source` until the caller accepts `DISCOVERY_VERSION` 2 and runs periodic
+   drift checks. `probed` is opt-in.
+3. The budget is 64 per round, shared with the scoped reads.
