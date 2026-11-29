@@ -1,145 +1,243 @@
 # Probed enumeration: expected children, each confirmed by its own read (design)
 
 Status: proposed, not implemented. Read-only evidence from ISAM-HOST-01 (FX-8, GPON, 1281
-ONTs) and ISAM-LAB-01 (lab, GPON + xDSL + Ethernet + vectoring cards), 2026-11-29.
+ONTs) and ISAM-LAB-01 (lab: GPON fglt-b, xDSL ndlt-f, Ethernet nelt-b, vectoring
+ndps-c), 2026-11-29. Revised after an independent review against `origin/main`.
 
 ## Problem
 
-Three discovery relations still read a whole device- or family-wide source to list the
-children of one parent, because the ISAM has no "children of X" command for them:
+Two discovery relations read a whole device- or family-wide source to list the children
+of one parent, because the ISAM has no "children of X" command for them:
 
-| Relation | Source today | ISAM-HOST-01 | Lab |
-| --- | --- | --- | --- |
-| Card → PON / xDSL line / Ethernet port / bonding group / LAG | `show interface port` | 68.2 s, 708 KB | not measured |
-| ONT slot → UNI | `info configure ethernet ont flat` | 26.0 s, 164 KB | <1 s |
-| UNI / line → bridge port, bridge port → VLAN port | `show interface stack` (scoped per UNI up to 32 parents) | 69.2 s, 953 KB | 7.5 s |
+| Relation | Source today | ISAM-HOST-01 |
+| --- | --- | --- |
+| Card → PON / xDSL line / Ethernet port / bonding group / LAG | `show interface port` | 68.2 s, 708 KB |
+| ONT slot → UNI | `info configure ethernet ont flat` | 26.0 s, 164 KB |
 
-A refresh of one ONT therefore pays 26 s for its single UNI on ISAM-HOST-01, and a refresh of
-one GPON card pays 68 s for its 16 PONs. Reading less of these sources is not possible:
-there is no per-card form (`show interface port lt:<card>`, `show interface port pon`,
-`show equipment transceiver-inventory lt:<card>` answer `invalid token`), `| match exact:`
-saves bytes but not time, and parallel CLI sessions slow every command down (3 sessions:
-57.8 s wall for 62.0 s of serial work).
+Reading less of these sources is not possible: there is no per-card form
+(`show interface port lt:<card>` and `show interface port pon` answer `invalid token`),
+`| match exact:` saves bytes but not time, and parallel CLI sessions slow every command
+(3 sessions: 57.8 s wall for 62.0 s of serial work).
 
 ## Idea
 
-For these relations the children are not arbitrary: they follow from data the refresh
-already has.
+The children of these relations follow from data a refresh already has:
 
-- A line card's ports are created with the card. `topology/cards.py` already records, per
-  planned type, the child kinds and their number (fglt-b/fglt-d: 16 `pon`; ndlt-f: 48
-  `xdsl_line` and 48 `bonding_group`; nelt-b: 36 `ethernet_port` and 36 `lag`; ndps-c:
-  none), from a fleet survey and live writes. A count that differs is already a
-  `population_mismatch` gap.
-- An ONT slot's UNIs follow from its slot line: `planned-card-type ethernet
-  plndnumdataports N` means UNIs `<slot>/1` .. `<slot>/N`. On ISAM-HOST-01 all 1280 slots are
-  `ethernet` with 1 data port, and the 1280 UNIs this predicts are exactly the UNIs in
-  `info configure ethernet ont flat` and in the port table.
+- A line card's ports are created with the card. `topology/cards.py` records the child
+  kinds and their number per planned type: fglt-b / fglt-d 16 `pon`; ndlt-f 48
+  `xdsl_line` and 48 `bonding_group`; nelt-b 36 `ethernet_port` and 36 `lag`; ndps-c none.
+  The `ethernet-line:` facets of ndlt-f lines exist (`ethernet-line:1/1/3/48` answers a
+  row on the lab) but are not children of the card, and are never probed.
+- An ONT slot line `planned-card-type ethernet plndnumdataports N` (N ≥ 1) means the UNIs
+  `<slot>/1` .. `<slot>/N`. Source of the cross-check: read-only ISAM-HOST-01 captures of
+  `info configure equipment ont slot flat`, `info configure ethernet ont flat` and
+  `show interface port` (2026-11-29). All 1280 slot lines are `ethernet` with 1 data port.
+  The 1280 UNIs they predict are exactly the UNIs in both other sources. One of the 1281
+  ONTs has no slot line, and therefore no UNI.
 
 A probed enumeration takes the expected children from these rules and confirms each with
-its own single-instance read (about 0.08 s raw on the device, about 0.25 s through the
-persistent connection). The relation is `ok` only when every expected child is confirmed.
+its own single-instance read. The relation is `ok` only when every expected child is
+confirmed. The rule, not the device, sets the upper bound (see "Trust boundary").
 
 ## Evidence: what a single-instance read answers
 
-`show interface port <type>:<address>` (and `uni:<uni>`), read-only:
+Read-only probes. The card type of each address comes from the slot configuration of the
+same device, not from the probe reply.
+
+`show interface port <type>:<address>`:
 
 | Case | ISAM-HOST-01 | Lab |
 | --- | --- | --- |
-| present | one row, `port count : 1` | same |
+| present (`pon:`, `xdsl-line:`, `bonding:`, `ethernet-line:`, `la-group:`, `uni:`) | one row naming the identity, `port count : 1` | same |
 | port number beyond the card (`pon:…/17`) | `Error : The specified instance does not exist` | `invalid token` |
 | wrong port type for the card (`xdsl-line:` on GPON / vectoring, `pon:` on xDSL) | `invalid token` | `invalid token` |
 | `xdsl-line:` on an Ethernet card | – | `Error : The specified interface index is invalid` |
 | slot without a card (`pon:1/1/9/1`) | `invalid token` | – |
-| missing UNI (`uni:…/1/2`, slot has 1 data port) | `Error : The specified instance does not exist` | same |
-| missing ONT (`ont:<missing>`) | header, `port count : 0` | same |
+| UNI number beyond the slot's data ports | `Error : The specified instance does not exist` | same |
+| ONT number not configured (`ont:`) | header, `port count : 0` | same |
 
-`info configure ethernet ont <uni> flat detail`: present → the UNI's lines with the
-delimiter; missing → `Error : field uni-idx_ : specified instance does not exist`.
+Slot line, `info configure equipment ont slot <slot> flat detail`: present gives the line
+with `planned-card-type` and `plndnumdataports` and the delimiter; missing gives
+`Error : instance does not exist`.
+
+`info configure ethernet ont <uni> flat detail` (not used as the probe, listed for
+completeness): present gives the UNI's lines and the delimiter; missing gives
+`Error : field uni-idx_ : specified instance does not exist`.
 
 Conclusions:
 
 1. A present child is unambiguous: exactly one row naming the probed identity, footer 1.
-2. The "not there" answers vary with firmware and card type (`instance does not exist`,
-   `invalid token`, `interface index is invalid`, an empty table). Probing one past the
-   last expected child therefore cannot prove where a card ends: `invalid token` is also
-   the answer to syntax the firmware does not know.
-3. So the upper bound of the child set comes from the rule, not from the device. This is
-   the one trust assumption of the design (below).
+2. The "not there" answers vary with firmware and card type. `invalid token` is also the
+   answer to syntax a firmware does not know. Probing one past the last expected child
+   therefore cannot prove where a card ends.
+3. The UNI probe is `show interface port uni:<uni>`, which has the same answer forms as
+   the card port probes. One reader serves both relations.
 
 ## Model
 
-A new source kind `probed` for the relations above:
+### Probe reader (new, not `read_scoped`)
 
-- `expected(parent, context)` lists the expected child identities, or `None` when no rule
-  applies (unknown or unread planned type, slot type other than `ethernet`, no context).
-  `None` means: use the existing whole source, unchanged.
-- One probe per expected child, cached per run like every source read.
-- Classification of one probe:
-  - one row naming the identity, footer 1 → confirmed;
-  - any other complete answer (the "not there" forms above, an empty table) → **not
-    confirmed**. An expected child that is not confirmed makes the relation a gap
-    (`expected_child_missing`), never an `ok` with fewer children: hardware that the card
-    type always has but that is missing is an anomaly, not absence;
-  - transport error, truncated or unrecognised reply → the relation is an `error`.
-- Result: `status: ok`, `children` = the expected set, `read_scope: probed`,
-  `command` = the probe template (for example `show interface port pon:%s`), and
-  `evidence: rule_probed`. Consumers can tell "every child confirmed, upper bound from the
-  card-type rule" from "complete source read" (`device` / `family`).
-- Choice per call (as `SCOPED_MAX_PARENTS` today): probes when the expected probes are at
-  most `PROBE_MAX` (proposed 128, about 32 s through the connection), else the whole
-  source. A GPON card is 16 probes, an xDSL card 96 (lines + bonding groups; the
-  `ethernet-line` facets are not children), an Ethernet card 72, one ONT slot 1–4.
-- A module option `enumeration: auto | probed | source` on `isam_topology_discovery` and
-  `isam_refresh` (default `auto`). `source` keeps today's behaviour exactly, for a full
-  audit or when a rule is in doubt.
+`read_scoped` turns `instance does not exist` into "none", which `enumerate_request`
+reports as `ok, children: []`, i.e. confirmed absence. That path must never serve a
+probe. The probe gets its own reader:
 
-## Trust assumption and how it is bounded
+- **confirmed:** after `_despin` and the post-footer handling of `parse_ont_status` (alarm
+  text after the footer is ignored), exactly one row naming the probed identity, and a
+  single `port count : 1` footer.
+- **not confirmed:** one of an explicit allow-list of complete answers:
+  `instance does not exist`, `invalid token`, `interface index is invalid`, or a recognised
+  header with `port count : 0`. This applies to the reply text and to the text of an
+  exception from `connection.get`.
+- **error:** anything else: a transport exception that is not on the list, a blank,
+  truncated or unrecognised reply, a row naming another identity, or a footer other than
+  0 or 1.
+
+### Relation outcome
+
+- Every expected child confirmed: `status: ok`, `children` = the expected set,
+  `read_scope: probed`, `command` = the probe template (for example
+  `show interface port pon:%s`).
+- Any expected child not confirmed: `status: error`,
+  `error: expected_child_missing`, and the unconfirmed identities in a new field
+  `unconfirmed`. `result()` forbids children on a non-`ok` status, so the confirmed ones
+  are not listed. `evaluate()` reports this as the gap `discovery_error`, and `coverage()`
+  lists it under `failed`. It is never `ok` with fewer children: hardware the card type
+  always has, missing, is an anomaly, not absence. A planned type that does not match the
+  installed board, or a planned slot with no board, answers `invalid token` for every
+  probe and so ends here too, which is fail closed.
+- Any probe error: `status: error` with that probe's error class.
+- Expected set empty, for example `plndnumdataports 0`: never a zero-probe `ok`. Use the
+  whole source.
+
+### Where the rule comes from
+
+- **Card → ports:** the planned type of the card. In `isam_refresh` the context read
+  already has it. `isam_topology_discovery` has no context today; it gets an optional
+  per-request `planned_type`, or reads `info configure equipment slot <card> flat detail`
+  itself (one read, about 0.1 s). Without a planned type, the whole source is used.
+- **ONT slot → UNI:** the slot line. In a refresh, the ont → ont_slot read
+  (`info configure equipment ont slot flat`) is already in the per-run `sources` cache.
+  The expander parses the line from there instead of keeping only the identity. In a
+  standalone call, the slot-line probe above is used (about 0.1 s).
+- Only planned types in `CARD_TYPES` and slot type `ethernet` with N ≥ 1 have a rule. NT,
+  VLT, ACU and unplanned slots (`card_of` returns `None`), unknown types and every other
+  slot type (POTS, VEIP, ...) use the whole source, as today.
+
+### Fit with the existing structures (required code changes)
+
+- **`result()`:** allow `read_scope: probed`. Add the optional field `unconfirmed`, and a
+  field `bound: rule` on probed results so stored evidence says that the upper bound comes
+  from the rule. This is a schema change: `DISCOVERY_VERSION` 2. `_attach_one` accepts
+  versions 1 and 2. A consumer that only knows version 1 rejects probed results, so the
+  default stays `source` (below).
+- **`_attach_one`:** a third accepted adapter, the probed one (template and `read_scope`).
+  `attach` has no context and cannot check the children against the rule. It checks shape
+  only: the children are of the child kind and belong to the parent, as today. The rule
+  is the producer's responsibility, and the record says so (`bound: rule`).
+- **`adapter_for`, `evidence_for`, `discovery_requests`:** take the context, so a request
+  reports `read_scope: probed` and evidence `rule_probed` where a rule applies. The
+  budget decision is made per round, as `scoped_allowed` does today.
+- **`coverage()`:** passes `read_scope` and `bound` through for `ok` relations, so the
+  certificate names rule-bounded relations.
+- **`allow_broad_read`:** probes are not broad and need no permission. Past the budget the
+  whole source does, so without the flag a large round becomes `unsupported` for those
+  relations, and the result depends on the card count. This is documented.
+- **Module RETURN docs:** `read_scope` gains `probed`, and `bound` and `unconfirmed` are
+  documented.
+
+### Budget (one per round)
+
+- Never probe a relation whose whole source is already in `sources`. One
+  `show interface port` read serves every card port relation of the round, and one
+  `info configure ethernet ont flat` read serves every UNI relation.
+- Probes and scoped reads share one per-round budget, replacing `SCOPED_MAX_PARENTS`.
+  The break-even depends on the device: the port table costs 68 s on ISAM-HOST-01 (about
+  270 probes at 0.25 s), but may cost a few seconds on a small MSAN. Proposal: budget 64
+  per round. Optionally, later, derive it from the last measured time of the whole source
+  on the same device.
+- The per-probe time through the persistent connection is an estimate: about 0.23 s for
+  scoped reads on the lab. It must be measured before the default is chosen.
+
+## Trust boundary
 
 Probing proves that every expected child exists. It cannot see a child beyond the rule.
-That is acceptable only where the rule is about hardware the device creates with the
-object:
+In probed mode `population_mismatch` cannot fire, because the children are the expected
+set by construction. An `ok` probed relation therefore means "every child the rule
+expects is confirmed", not "complete".
 
-- Only planned types in `CARD_TYPES` (live-verified counts) and slot type `ethernet` are
-  probed. Every other type uses the whole source, as today.
-- The planned type comes from the context read the refresh already makes; a context read
-  that failed means no rule (whole source).
-- Evidence is recorded as `rule_probed`, never as `live_verified` source evidence, and the
-  coverage certificate names it.
-- `enumeration: source` stays available, and a periodic full read (the caller "komplett"
-  profile) keeps checking the rules against the device: a card whose port table ever
-  disagrees with its rule is already a `population_mismatch` gap.
+The only check of the rules against the device is a whole-source read: `enumeration:
+source`, a relation over budget, or a periodic full read in the caller. The rules are
+already trusted today, but only to exclude child kinds (`not_applicable`). What is new
+is trusting the count as an upper bound.
 
-## Expected effect (ISAM-HOST-01, estimates from the measured per-read times)
+To keep this visible:
 
-| Refresh | Today | Probed |
+- Only live-verified card types and slot type `ethernet` are probed.
+- Every probed record carries `read_scope: probed` and `bound: rule`, and the coverage
+  certificate names it.
+- After every whole-source read, the collection compares the children with the rule and
+  reports a difference as a `rule_drift` warning. A drift on a probed type means the rule
+  is wrong, and the type should not be probed until the rule is fixed.
+
+## Effect per relation (ISAM-HOST-01, estimates)
+
+| Relation, one parent | Today | Probed |
 | --- | --- | --- |
-| One ONT (slot → UNI) | 26 s (family read) | about 0.3 s (1 probe) |
-| One GPON card (card → 16 PONs) | 68 s (port table) | about 4 s (16 probes) |
-| One xDSL card (lab type) | port table | about 24 s (96 probes) |
-| Whole MSAN, 8 GPON cards | 68 s | 128 probes ≈ 32 s, or the table if over `PROBE_MAX` |
+| ONT slot → UNI (1 UNI) | 26 s | about 0.25 s, or 0.35 s standalone with the slot-line probe |
+| GPON card → 16 PONs | 68 s | about 4 s |
+
+These are relations, not whole refreshes. An ONT refresh still pays about 10 s for
+ont → ont_slot (`info configure equipment ont slot flat`). A card refresh still reads
+cages (`info configure interface cage flat`, 0.6 s) and transceivers
+(`show equipment transceiver-inventory`, 6.9 s). An xDSL or Ethernet card refresh still
+reads `show interface stack` for the bridge ports of bare line and LAG addresses (69 s on
+ISAM-HOST-01; FLO has no such cards). PON → ONT reads are scoped at about 0.5 s per PON and
+share the budget. For a whole MSAN the budget falls back to the source, which keeps
+complete-source semantics.
 
 ## Not in scope
 
-- `show interface stack`: bridge and VLAN ports of a UNI are already read per UNI. For
-  bare line / LAG addresses, the stack's typed lower layer is what tells a LAG's bridge
-  port from a line's; a probe of `info configure bridge port <addr>` cannot, so these stay
-  on the stack.
-- Transceivers (`show equipment transceiver-inventory`, 6.9 s): no per-card form; could
-  use the same pattern later (the rules list 16 SFP cages per GPON card).
+- `show interface stack`: for bare line and LAG addresses only the stack's typed lower
+  layer tells a LAG's bridge port from a line's. A probe of `info configure bridge port
+  <addr>` cannot, so these stay on the stack.
+- Transceivers: there is no per-card form. They could use the same pattern later (16 SFP
+  cages per GPON card).
 - Changing the caller.
 
-## Tests and verification (when implemented)
+## Rollout
 
-- Classification of every answer form above (fixtures from the probes, sanitized).
-- An expected child not confirmed → gap, never fewer children; transport error → error.
-- No rule → the whole source, byte-for-byte today's request.
-- `PROBE_MAX` fallback; `enumeration: source` unchanged.
-- Equivalence live, read-only: for every card and ONT slot of ISAM-HOST-01 and the lab, the
-  probed children equal the children from the whole source.
+1. Implement behind `enumeration: auto | probed | source` on `isam_topology_discovery`
+   and `isam_refresh`, **default `source`**: today's behaviour, byte for byte.
+2. Live equivalence, read-only, on ISAM-HOST-01 and the lab (every card type there,
+   including ndps-c, a non-ethernet ONT slot if the lab has one, and a planned slot
+   without a board if available): for every card and ONT slot, the probed children
+   equal the whole-source children. Measure the per-probe time.
+3. the caller accepts `DISCOVERY_VERSION` 2 and `probed`, and runs a periodic full read
+   (`source`) that surfaces `rule_drift`.
+4. Only then consider `auto` as the default.
+
+## Tests
+
+- **Reader:** every answer form above, as reply text and as exception text, using
+  sanitized fixtures; a row naming another identity; footer counts other than 0 or 1;
+  alarm text after the footer; spinner residue.
+- **Outcome:** an expected child not confirmed → `error`, `expected_child_missing`,
+  `unconfirmed`, and never fewer children. A transport error → `error`. Zero expected
+  children → the whole source.
+- **No rule** (NT, VLT, ACU, unknown type, non-ethernet slot, no planned type): the whole
+  source, the same request as today.
+- **Facets:** the `ethernet-line:` facets of ndlt-f are never children.
+- **Round trip:** `result()` → `attach_discovery` → `coverage()` for version 1 and
+  version 2 records. A forged probed record with children of another parent is rejected.
+- **Budget:** a whole source already in `sources` is reused; the shared budget across
+  probes and scoped reads; fallback over budget; without `allow_broad_read`.
+- **Standalone module:** without a planned type, with a planned type, and with a slot-line
+  probe.
+- **`rule_drift`:** reported after a whole-source read that disagrees with the rule.
 
 ## Decisions needed
 
-1. Accept the rule as the upper bound for card ports and UNIs (with the bounds above)?
-2. Default `auto` (probe where a rule applies), or opt-in `probed`?
-3. `PROBE_MAX` 128?
+1. Accept the rule as the upper bound for card ports and UNIs, within the limits above?
+2. Default `source` until the caller accepts version 2 and runs drift checks (recommended,
+   per review), or `auto` immediately?
+3. Budget: 64 per round, shared with the scoped reads?
