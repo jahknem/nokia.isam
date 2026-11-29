@@ -23,8 +23,9 @@ No CLI execution or Ansible dependency. A refresh runs in rounds:
    refresh is ``complete`` only without any gap.
 
 A gap is never interpreted as "empty": an unverified instance, a rejected or failed
-read, a relation without an adapter, or an object kind whose identity cannot be
-encoded for a section all keep the refresh incomplete and are listed by name.
+read, or a relation without an adapter keeps the refresh incomplete and is listed
+by name. Sections with no identity form for a particular instance (e.g. LT-only
+sections on an NT card) are explicitly not applicable, never confirmed absent.
 """
 
 import json
@@ -172,6 +173,15 @@ def not_applicable(kind, identity, context):
     """{"resource.section" or child kind: reason} the rules exclude for this object."""
     rules, nt = _rules(context, kind, identity)
     out = {name: "system_not_applicable" for name in nt}
+    # applicable_sections uses a representative identity to find every section
+    # for the kind. A particular instance need not have all those forms: NT,
+    # VLT and ACU cards have no bare LT-card address. Record these exclusions
+    # explicitly rather than crashing while planning a read (or claiming absence).
+    for resource, section, decoder in applicable_sections(kind):
+        try:
+            encode(decoder, kind, identity)
+        except NotEncodable:
+            out.setdefault("%s.%s" % (resource, section), "identity_not_applicable")
     if kind == "transceiver" and isinstance(identity, str) and identity.startswith("lt:"):
         out.update({name: "lt_transceiver_not_applicable" for name in LT_TRANSCEIVER_NOT_APPLICABLE})
     if rules is None:
