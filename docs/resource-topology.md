@@ -144,7 +144,7 @@ platform/firmware; narrower alternatives still need separate validation.
 | Card → PON / xDSL line / Ethernet port / bonding group / LAG | `show interface port` | `device` |
 | Card → cage | `info configure interface cage flat` | `family` |
 | MSAN → rack | `info configure equipment rack flat` + `info configure equipment shelf flat` (racks without a line of their own come from shelf identities) | `family` |
-| MSAN → controller card / shelf → LT or virtual card | `info configure equipment slot flat` | `family` |
+| MSAN → controller card / shelf → LT or virtual card, ACU | `info configure equipment slot flat` | `family` |
 | MSAN → applique | `info configure equipment applique flat` | `family` |
 | Rack → shelf | `info configure equipment shelf flat` | `family` |
 | Card → channel pair (NGPON2) | `info configure channel-pair interface flat` | `family` |

@@ -167,9 +167,10 @@ identical results) and the `ethernet_onts`, `equipment_onts`, `ont_serials` and
    `info configure` string for a family that has a registry entry, so reads cannot drift
    apart again (`test_node_reads.py`; also any registry command spelled out as a literal).
 
-Open: card discovery refuses the whole slot node on MSANs with an alarm control unit slot
-(`acu:1/1`, ISAM-HOST-01, FX-8), "not a valid card identity" -- before and after the
-registry. Needs an `acu` card identity or an explicit skip with evidence.
+The documented `acu:<rack>/<shelf>` slot (CLI Table 5.4-1, present on FX-8 shelves) is
+now decoded as a shelf-owned card; the alarm control unit's two-part address is not run
+through the LT card's slot-dropping parent rule. This also lets card discovery read the
+whole slot node on those MSANs instead of failing on the ACU line.
 
 ## Explicit Limitations
 

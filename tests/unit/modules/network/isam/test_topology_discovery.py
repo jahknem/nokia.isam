@@ -301,6 +301,7 @@ def test_invalid_relation_is_rejected_even_with_no_children():
 
 def test_equipment_hierarchy_uses_explicit_ids_and_implicit_rack_from_shelf():
     output = ("configure equipment shelf 2/3 planned-type nfxs-b\n"
+              "configure equipment slot acu:2/3 unlock\n"
               "configure equipment slot nt-a planned-type nant-e\n"
               "configure equipment applique ntio-1 planned-type ncnc-d\n"
               "configure equipment slot lt:2/3/5 planned-type fglt-b\n"
@@ -311,7 +312,8 @@ def test_equipment_hierarchy_uses_explicit_ids_and_implicit_rack_from_shelf():
     assert enumerate_children("rack", "2", "shelf", output)["children"] == ["2/3"]
     assert enumerate_children("msan", "", "card", output)["children"] == ["nt-a"]
     assert enumerate_children("msan", "", "applique", output)["children"] == ["ntio-1"]
-    assert enumerate_children("shelf", "2/3", "card", output)["children"] == ["lt:2/3/5", "vlt:2/3/63"]
+    assert enumerate_children("shelf", "2/3", "card", output)["children"] == [
+        "acu:2/3", "lt:2/3/5", "vlt:2/3/63"]
     assert enumerate_children("rack", "1", "shelf", output)["children"] == []
 
 
