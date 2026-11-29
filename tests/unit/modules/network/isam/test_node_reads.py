@@ -102,7 +102,8 @@ def _registry_commands():
     commands = set(node_reads.WHOLE_READS.values())
     for nodes in node_reads.NODE_READS.values():
         commands |= set(nodes.values())
-    return commands
+    # The 'flat detail' forms (node_reads.detail_command) must come from the registry too.
+    return commands | {node_reads.detail_command(c) for c in commands if c.endswith(" flat")}
 
 
 @pytest.mark.parametrize("module", [discovery, family_reads])
