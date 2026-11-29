@@ -221,6 +221,23 @@ options:
                 packs always run C(classic).
             type: str
             choices: [auto, eco, protect, classic]
+  sections:
+    description:
+      - With I(state) C(gathered), selects which sections of the resource to read, in the manner of
+        C(gather_subset) of the network facts modules. A name adds that section, C(all) adds every
+        section, and a name with an initial C(!) removes it; only exclusions start from C(all).
+        Only the CLI nodes of the selected sections are read, and only those sections are returned.
+      - The sections are C(shelves), C(slots), C(appliques), C(protection_groups), C(diagnostics_sfp),
+        C(protection_elements), C(racks), C(external_link_assigns), C(external_link_hosts), and the
+        settings blocks C(envbox), C(isam) and C(fan_tray). Every instance of a selected list is returned.
+      - C(sections:[slots]) is one read of C(info configure equipment slot flat) (about 0.6 s on a
+        production FX-8), C(sections:["!diagnostics_sfp"]) skips only the slowest node (6.2 s for 350 bytes
+        there) and the whole resource takes about 8.3 s.
+      - Without it the whole resource is read. It cannot be combined with I(config) naming instances, and
+        it is only valid with I(state) C(gathered), because a write state compares against the whole resource.
+    type: list
+    elements: str
+    version_added: "1.2.0"
   running_config:
     description:
       - 'Device-native running configuration for parsed state.'
@@ -241,6 +258,16 @@ EXAMPLES = """
 - name: Gather equipment config
   nokia.isam.isam_equipment:
     state: gathered
+
+- name: Gather only the slots (planned types), skipping the other nodes
+  nokia.isam.isam_equipment:
+    state: gathered
+    sections: [slots]
+
+- name: Gather everything except the slow SFP diagnostics node
+  nokia.isam.isam_equipment:
+    state: gathered
+    sections: ["!diagnostics_sfp"]
 
 - name: Render equipment config
   nokia.isam.isam_equipment:
@@ -351,6 +378,7 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.argspec.is
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.config.isam_equipment.isam_equipment import (
     Isam_equipment,
 )
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.node_reads import resolve_sections
 
 
 def main():
@@ -365,6 +393,14 @@ def main():
         ],
         supports_check_mode=True,
     )
+
+    if module.params.get("sections"):
+        if module.params["state"] != "gathered":
+            module.fail_json(msg="sections is only valid with state=gathered: a write state compares against the whole resource")
+        try:
+            resolve_sections("isam_equipment", module.params["sections"])
+        except ValueError as exc:
+            module.fail_json(msg=str(exc))
 
     result = Isam_equipment(module).execute_module()
     module.exit_json(**result)

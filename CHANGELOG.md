@@ -2,13 +2,25 @@
 
 ## Unreleased
 
-### Non-LT card refresh planning
+### Read only the sections you need (`isam_equipment`, `isam_read`)
 
-- Refresh planning no longer raises `NotEncodable` for NT, VLT or ACU cards on
-  sections that require a bare LT-card identity. Such sections are explicitly
-  listed as `identity_not_applicable`, not as absent. Equipment slot reads keep
-  the original card identity; missing discovery evidence still prevents a
-  complete refresh.
+- New option `sections` on `isam_equipment` (with `state: gathered` only) and on an
+  `isam_read` request: select which sections of the family to read, the way
+  `gather_subset` of the network facts modules does. A name adds a section, `all` adds
+  every one, `!name` removes one (only exclusions start from all). Only the CLI nodes of
+  the selected sections are read, and only those sections are returned, every instance of
+  each. On a production FX-8 `sections: [slots]` is one `info configure equipment slot
+  flat` (about 0.6 s) and `sections: ["!diagnostics_sfp"]` skips the slowest node (6.2 s
+  for 350 bytes); the whole resource takes about 8.3 s.
+- `isam_equipment` sections: `shelves`, `slots`, `appliques`, `protection_groups`,
+  `diagnostics_sfp`, `protection_elements`, `racks`, `external_link_assigns`,
+  `external_link_hosts`, `envbox`, `isam`, `fan_tray`. An unknown name or an empty
+  selection is refused; `sections` cannot be combined with `config` naming instances or
+  with `ids`/`section` of an `isam_read` request, and a write state with `sections` fails
+  (it compares against the whole resource). Without `sections` nothing changes.
+- A failing node still falls back to the whole read; the result then keeps only the
+  sections asked for. `facts/node_reads.py` has the section-to-node map (`SECTION_NODES`)
+  and `resolve_sections`, which other node-read families can register with.
 
 ### ACU slot identity
 

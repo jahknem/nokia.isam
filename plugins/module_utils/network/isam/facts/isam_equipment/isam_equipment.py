@@ -12,11 +12,14 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.common imp
 from ansible_collections.ansible.netcommon.plugins.module_utils.network.common import utils
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.facts_base import (
     get_targeted_config,
+    targeted_explicit,
     unwrap_response,
 )
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.node_reads import (  # noqa: F401  (EQUIPMENT_NODES: public)
     EQUIPMENT_NODES,
+    SECTION_NODES,  # noqa: F401
     read_nodes,
+    resolve_sections,
     whole_command,
 )
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.argspec.isam_equipment.isam_equipment import (
@@ -39,9 +42,10 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.rm_templat
 WHOLE_READ = whole_command("isam_equipment")
 
 
-def read_equipment_nodes(connection):
-    """The whole resource from its nodes; the whole read if any node read fails."""
-    return read_nodes(connection, "isam_equipment")
+def read_equipment_nodes(connection, sections=None):
+    """The resource (or only ``sections`` of it) from its nodes; the whole read if any node
+    read fails."""
+    return read_nodes(connection, "isam_equipment", sections)
 
 
 class Isam_equipmentFacts(object):
@@ -66,19 +70,37 @@ class Isam_equipmentFacts(object):
         self._module = module
         self.argument_spec = Isam_equipmentArgs.argument_spec
 
+    _INSTANCE_FORMATS = {
+        "shelves": "info configure equipment shelf %s flat",
+        "slots": "info configure equipment slot %s flat detail",
+        "appliques": "info configure equipment applique %s flat",
+        "protection_groups": "info configure equipment protection-group %s flat",
+        "diagnostics_sfp": "info configure equipment diagnostics sfp %s flat",
+        "protection_elements": "info configure equipment protection-element %s flat",
+        "racks": "info configure equipment rack %s flat",
+        "external_link_assigns": "info configure equipment external-link-assign %s flat",
+        "external_link_hosts": "info configure equipment external-link-host %s flat",
+    }
+
+    def _sections(self):
+        """The sections asked for with the ``sections`` option, or None for the whole resource."""
+        params = getattr(self._module, "params", None) or {}
+        sections = params.get("sections")
+        if not sections:
+            return None
+        sections = resolve_sections("isam_equipment", sections)
+        if any(targeted_explicit(self._module, section) for section in self._INSTANCE_FORMATS):
+            raise ValueError("'sections' reads whole sections; it cannot be combined with config naming instances")
+        return sections
+
     def get_config(self, connection):
-        """The whole resource, or only the instances named in config (targeted gathering)."""
-        return get_targeted_config(self._module, connection, "isam_equipment", read_equipment_nodes, {
-            "shelves": "info configure equipment shelf %s flat",
-            "slots": "info configure equipment slot %s flat detail",
-            "appliques": "info configure equipment applique %s flat",
-            "protection_groups": "info configure equipment protection-group %s flat",
-            "diagnostics_sfp": "info configure equipment diagnostics sfp %s flat",
-            "protection_elements": "info configure equipment protection-element %s flat",
-            "racks": "info configure equipment rack %s flat",
-            "external_link_assigns": "info configure equipment external-link-assign %s flat",
-            "external_link_hosts": "info configure equipment external-link-host %s flat",
-        })
+        """The whole resource, only the ``sections`` asked for, or only the instances named in
+        config (targeted gathering)."""
+        sections = self._sections()
+        if sections is not None:
+            return read_equipment_nodes(connection, sections)
+        return get_targeted_config(self._module, connection, "isam_equipment", read_equipment_nodes,
+                                   self._INSTANCE_FORMATS)
 
     def populate_facts(self, connection, ansible_facts, data=None):
         facts = {}
@@ -119,6 +141,11 @@ class Isam_equipmentFacts(object):
         for sfp in objs["diagnostics_sfp"]:
             if "rssi_prof_id" in sfp:
                 sfp["rssi_prof_id"] = int(sfp["rssi_prof_id"])
+
+        sections = self._sections()
+        if sections is not None:
+            # A node read failing falls back to the whole read: keep what was asked for.
+            objs = dict((name, value) for name, value in objs.items() if name in sections)
 
         ansible_facts["ansible_network_resources"].pop("isam_equipment", None)
         params = utils.remove_empties(

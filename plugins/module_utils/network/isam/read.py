@@ -24,6 +24,8 @@ __metaclass__ = type
 import re
 import time
 
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.node_reads import resolve_sections
+
 KINDS = ("configuration", "operational")
 
 # Credential names removed from every read's data, in addition to the fields the
@@ -278,6 +280,14 @@ def _empty(resource):
     return empty
 
 
+def _empty_sections(resource, sections):
+    """The empty value of a read of only ``sections``: an empty list for an instance list, an
+    empty mapping for a settings block."""
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.targeted import TARGETED_GATHER
+
+    return dict((name, [] if name in (TARGETED_GATHER.get(resource) or {}) else {}) for name in sections)
+
+
 def _nest_into(target, parts):
     for part in parts[:-1]:
         target = target.setdefault(part, {})
@@ -312,14 +322,25 @@ def normalize(read, configuration=None, operational=None):
             raise ReadRequestError("duplicate id in one read")
     elif section not in (None, ""):
         raise ReadRequestError("section without ids: leave both out to read the whole family")
-    return {"kind": kind, "resource": resource, "section": section or None, "ids": ids}
+    request = {"kind": kind, "resource": resource, "section": section or None, "ids": ids}
+    sections = read.get("sections")
+    if sections:
+        if kind != "configuration" or ids or section:
+            raise ReadRequestError("sections selects whole sections of a configuration family; it cannot be "
+                                   "combined with ids or section")
+        try:
+            resolve_sections(resource, sections)
+        except ValueError as exc:
+            raise ReadRequestError(str(exc))
+        request["sections"] = list(sections)
+    return request
 
 
-def _gather_config(module, resource, config):
-    """(data, warnings, read outcomes) of one configuration family."""
+def _gather_config(module, resource, config, sections=None):
+    """(data, warnings, read outcomes) of one configuration family; ``sections``: only those."""
     if resource in MODULE_DIRECT:
         path, name, args, _spec_path, _spec_name = MODULE_DIRECT[resource]
-        proxy = _ReadModule(module, {"state": "gathered", "config": config, "running_config": None},
+        proxy = _ReadModule(module, {"state": "gathered", "config": config, "running_config": None, "sections": sections},
                             family_argspec(resource))
         result = _import(path, name)(proxy, *args).execute_module()
         warnings = list(result.get("warnings") or []) + proxy.read_warnings
@@ -329,7 +350,7 @@ def _gather_config(module, resource, config):
     from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.facts import Facts
 
     proxy = _ReadModule(module, {
-        "state": "gathered", "config": config, "gather_subset": ["!all"],
+        "state": "gathered", "config": config, "sections": sections, "gather_subset": ["!all"],
         "gather_network_resources": [resource], "gather_configuration": False, "config_tree_detail": False,
     }, family_argspec(resource))
     facts, warnings = Facts(proxy).get_facts()
@@ -389,14 +410,16 @@ def read_one(module, read):
             if ids:
                 fields = _identity_fields(request["resource"], request["section"])
                 config = _nest(request["section"], [_entry(fields, identity) for identity in ids])
-            data, warnings, outcomes, spec = _gather_config(module, request["resource"], config)
+            data, warnings, outcomes, spec = _gather_config(module, request["resource"], config,
+                                                            request.get("sections"))
     except Exception as exc:  # each read is isolated: one failure never ends the others
         result.update({"status": "error", "error": _error_category(exc), "collected_at": _now(),
                        "unverified_ids": list(ids)})
         return result
 
     if data in (None, "", {}, []) and request["kind"] == "configuration":
-        data = _empty(request["resource"])
+        data = (_empty_sections(request["resource"], resolve_sections(request["resource"], request["sections"]))
+                if request.get("sections") else _empty(request["resource"]))
     categories = safe_warnings(warnings)
     result.update({
         "status": "partial" if categories else "ok",

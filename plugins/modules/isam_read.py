@@ -70,6 +70,18 @@ options:
           - Without ids the whole family is read.
         type: list
         elements: raw
+      sections:
+        description:
+          - Read only these sections of a configuration family, every instance of each, in the manner of
+            C(gather_subset) of the network facts modules. A name adds a section, C(all) adds every one, a
+            name with an initial C(!) removes it; only exclusions start from C(all). Only the CLI nodes of the
+            selected sections are read and only those sections are returned.
+          - Available for the families that name their sections. C(isam_equipment) offers C(shelves),
+            C(slots), C(appliques), C(protection_groups), C(diagnostics_sfp), C(protection_elements),
+            C(racks), C(external_link_assigns), C(external_link_hosts), C(envbox), C(isam) and C(fan_tray).
+          - Not combined with O(reads[].ids) or O(reads[].section).
+        type: list
+        elements: str
       meta:
         description: Caller data returned unchanged with the read's result.
         type: dict
@@ -85,6 +97,8 @@ EXAMPLES = """
       - resource: equipment_onts
         section: interfaces
         ids: [1/1/8/5/1, 1/1/8/5/2]
+      - resource: isam_equipment
+        sections: ["!diagnostics_sfp"]
   register: device
 
 - name: Name every ONT the device confirmed absent
@@ -170,6 +184,7 @@ def main():
                 resource=dict(type="str", required=True),
                 section=dict(type="str"),
                 ids=dict(type="list", elements="raw"),
+                sections=dict(type="list", elements="str"),
                 meta=dict(type="dict"),
             )),
         ),
