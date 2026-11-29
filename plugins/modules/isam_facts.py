@@ -37,6 +37,10 @@ options:
         implement the command reports a warning; callers that depend on the
         index for a safety decision must treat a missing index as a failure
         rather than as "no ONTs configured".
+      - The C(ont_serials) index lists only ONTs with equipment data. A configured ONT
+        that has never come up can be missing although it has a serial number. To check
+        whether a serial is in use, or to list every configured ONT, use C(ont_status)
+        (C(show equipment ont status pon)), which has one row per configured ONT.
     required: false
     default: ['!all']
     version_added: "2.2"

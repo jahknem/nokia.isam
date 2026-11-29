@@ -32,8 +32,14 @@ EQUIPMENT_NODES = (
     "external-link-assign", "external-link-host", "envbox", "isam", "fan-tray",
 )
 
+# Every node of 'info configure equipment ont flat' (equipment_onts). Read-only on ISAM-HOST-01
+# (2026-11-29): the six node replies hold exactly the whole reply's 3847 lines, each only its
+# own; 'slot' alone is 9.9 s of the whole read's 64.7 s.
+EQUIPMENT_ONT_NODES = ("interface", "slot", "sw-ctrl", "loop", "pm-collect", "gis")
+
 NODE_READS = {
     "isam_equipment": dict((node, "info configure equipment %s flat" % node) for node in EQUIPMENT_NODES),
+    "equipment_onts": dict((node, "info configure equipment ont %s flat" % node) for node in EQUIPMENT_ONT_NODES),
 }
 
 # family -> {section of the family's facts: the CLI node whose read holds it}. This is what a
@@ -52,6 +58,9 @@ WHOLE_READS = {
     "isam_equipment": "info configure equipment flat",
     "ethernet_onts": "info configure ethernet ont flat",
     "equipment_onts": "info configure equipment ont flat",
+    # Operational subset of isam_facts (facts/operational.py, Ont_statusFacts). With a PON
+    # appended it lists only that PON's ONTs (scoped_command).
+    "ont_status": "show equipment ont status pon",
     # Operational subset of isam_facts (facts/operational.py, Ont_serialsFacts).
     "ont_serials": "show equipment ont interface",
     # Operational subset of isam_facts (facts/operational.py, Interface_statusFacts).
@@ -67,6 +76,15 @@ def node_command(family, node):
 def whole_command(family):
     """The command that reads the whole family at once."""
     return WHOLE_READS[family]
+
+
+# family -> the whole read narrowed to one instance by appending its identity.
+SCOPED_READS = {"ont_status": "ont_status"}
+
+
+def scoped_command(family, identity):
+    """The whole read of ``family`` narrowed to one instance (for example one PON)."""
+    return "%s %s" % (WHOLE_READS[SCOPED_READS[family]], identity)
 
 
 def _unwrap(data):

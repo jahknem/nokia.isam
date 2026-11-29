@@ -124,22 +124,29 @@ is an unsupported capability, not an invitation to synthesize a model in the cal
 ## Fresh child discovery (read-only, experimental)
 
 `topology/discovery.py` and the `isam_topology_discovery` module enumerate the
-direct children of one object. Two candidate scoped forms were rejected by
-ISAM-LAB-01:
+direct children of one object. Candidate scoped forms checked on ISAM-LAB-01 and
+ISAM-HOST-01 (read-only):
 
-* `show equipment ont interface <pon>` → `invalid token` (the command is
-  device-wide only; it takes no PON argument).
-* `info configure equipment ont slot <ont> flat` → `invalid token` (slot reads
-  require a full `ont-slot-idx`, not an ONT index).
+* `show equipment ont interface <pon>` → `invalid token` (device-wide only). This index
+  is also incomplete: it lists only ONTs with equipment data. On ISAM-HOST-01 it had 1279
+  rows for 1281 configured ONTs (two that never came up), so it is no longer a source.
+* `show equipment ont status pon <pon>` works: one PON's rows of the status table with
+  their own `pon count` footer (0.45–0.62 s per PON on ISAM-HOST-01; the whole table 27 s).
+  The status table lists every configured ONT (1281 of 1281).
+* `info configure equipment ont slot <ont> flat` → `invalid token` (slot reads require a
+  full `ont-slot-idx`); the `equipment ont slot` node holds every slot line (9.9 s of the
+  whole `equipment ont` read's 64.7 s on ISAM-HOST-01).
+* `show interface port lt:<card>`, `show interface port pon`, `show equipment
+  transceiver-inventory lt:<card>` → `invalid token`: ports and transceivers have no
+  per-card form, only single-port reads.
 
-The current verified enumeration sources are listed below. Rejection of these
-two forms does not prove that no alternative scoped syntax exists on any ISAM
-platform/firmware; narrower alternatives still need separate validation.
+The current verified enumeration sources are listed below. Rejection of a form does not
+prove that no alternative scoped syntax exists on any ISAM platform/firmware.
 
 | Relation | Enumeration command | `read_scope` |
 | --- | --- | --- |
-| PON → ONT | `show equipment ont interface` | `device` |
-| ONT → ONT slot | `info configure equipment ont flat` | `family` |
+| PON → ONT | `show equipment ont status pon <pon>` (up to `SCOPED_MAX_PARENTS` parents), else `show equipment ont status pon` | `scoped` / `device` |
+| ONT → ONT slot | `info configure equipment ont slot flat` | `family` |
 | ONT slot → UNI | `info configure ethernet ont flat` | `family` |
 | Card → PON / xDSL line / Ethernet port / bonding group / LAG | `show interface port` | `device` |
 | Card → cage | `info configure interface cage flat` | `family` |

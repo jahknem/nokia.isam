@@ -53,7 +53,12 @@ class Equipment_statusFacts(_OperationalFacts):
 
 
 class Ont_statusFacts(_OperationalFacts):
-    command = "show equipment ont status pon"
+    """Every configured ONT with its state and serial number (one row per ONT).
+
+    Unlike ``ont_serials`` this lists ONTs that have no equipment data yet: on ISAM-HOST-01
+    (read-only, 2026-11-29) the status table and the configuration held the same 1281 ONTs,
+    the ``show equipment ont interface`` index only 1279."""
+    command = whole_command("ont_status")
     key = "ont_status"
 
     def parse(self, output):
@@ -63,10 +68,13 @@ class Ont_statusFacts(_OperationalFacts):
 class Ont_serialsFacts(_OperationalFacts):
     """MSAN-wide ONT serial index.
 
-    ``show equipment ont interface`` returns one compact row per configured ONT
-    carrying ``ont-idx`` and ``sernum``. That is the only MSAN-wide fact a
-    reconciler needs to reject an ONT serial that is already in use and to count
-    ONTs per PON.
+    ``show equipment ont interface`` returns one compact row per ONT that has
+    equipment data, carrying ``ont-idx`` and ``sernum``. It is NOT a complete list
+    of configured ONTs: on ISAM-HOST-01 (read-only, 2026-11-29) it omitted two configured
+    ONTs that had never come up (their own ``show equipment ont interface <ont>``
+    answered ``interface count : 0``), although they have serial numbers. To reject a
+    serial that is already in use or to count ONTs per PON, use ``ont_status``
+    (``show equipment ont status pon``), which lists every configured ONT.
 
     It is deliberately not derived from ``info configure equipment ont flat``:
     expanding the whole configuration tree is markedly slower on a populated

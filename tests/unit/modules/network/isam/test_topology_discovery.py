@@ -9,7 +9,7 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.d
     attach_discovery,
     coverage,
     enumerate_children,
-    parse_ont_serials,
+    parse_ont_status,
     parse_ont_slots,
     result,
 )
@@ -21,18 +21,19 @@ ONT = PON + "/3"
 SLOT = ONT + "/1"
 
 
-def ont_table(*identities):
+def status_table(*identities):
+    """'show equipment ont status pon' (device-wide or one PON), synthetic, sanitized."""
     lines = [
-        "===================================================================================================================",
-        "interface table",
-        "===================================================================================================================",
-        "             |            |          |actual   |              |             |            |cfgfile1|cfgfile2|actual ",
-        "ont-idx      |eqpt-ver-num|sw-ver-act|num-slots|version-number|sernum       |yp-serial-no|ver-act |ver-act |us-rate",
-        "-------------+------------+----------+---------+--------------+-------------+------------+--------+--------+-------",
+        "=" * 110,
+        "pon table",
+        "=" * 110,
+        "          |              |               |admin   |oper    |olt-rx-sig |ont-olt      |",
+        "pon       |ont           |sernum         |status  |status  |level(dbm) |distance(km) |desc1",
+        "----------+--------------+---------------+--------+--------+-----------+-------------+-----",
     ]
     for identity in identities:
-        lines.append("%-13s G2110BV2D0   AN03110R   1         G2110BV2D0     XXXX:SANIT  unknown                        1.25g  " % identity)
-    lines.append("interface count : %d" % len(identities))
+        lines.append("%-10s %-14s XXXX:SANIT      up       down     invalid     invalid" % (identity.rsplit("/", 1)[0], identity))
+    lines += ["-" * 110, "pon count : %d" % len(identities), "=" * 110]
     return "\n".join(lines)
 
 
@@ -53,35 +54,35 @@ def slot_config(*identities):
 
 def test_successful_ont_enumeration_filters_device_wide_source_by_pon():
     # Source is device-wide: includes a sibling PON's ONT that must be filtered out.
-    item = parse_ont_serials(ont_table(ONT, PON + "/1", "1/1/5/2/1"), PON)
+    item = parse_ont_status(status_table(ONT, PON + "/1", "1/1/5/2/1"), PON)
     assert item["status"] == "ok"
     assert item["children"] == [PON + "/1", ONT]
-    assert item["command"] == "show equipment ont interface"
+    assert item["command"] == "show equipment ont status pon"
     assert item["read_scope"] == "device"
     assert item["parent"] == node_key("pon", PON)
     json.dumps(item)
 
 
 def test_empty_ont_table_confirms_absence_not_failure():
-    item = parse_ont_serials(ont_table(), PON)
+    item = parse_ont_status(status_table(), PON)
     assert item["status"] == "ok" and item["children"] == []
 
 
 def test_ont_table_with_only_other_pons_confirms_absence_for_this_pon():
-    item = parse_ont_serials(ont_table("1/1/5/2/1"), PON)
+    item = parse_ont_status(status_table("1/1/5/2/1"), PON)
     assert item["status"] == "ok" and item["children"] == []
 
 
 def test_malformed_ont_identity_is_rejected_not_filtered():
     with pytest.raises(UnknownIdentity):
-        parse_ont_serials(ont_table("not-an-ont"), PON)
+        parse_ont_status(status_table("not-an-ont"), PON)
 
 
 def test_slot_enumeration_filters_family_wide_source_by_ont():
     item = parse_ont_slots(slot_config(SLOT, ONT + "/2", "1/1/5/2/1/1"), ONT)
     assert item["children"] == [SLOT, ONT + "/2"]
     assert item["read_scope"] == "family"
-    assert item["command"] == "info configure equipment ont flat"
+    assert item["command"] == "info configure equipment ont slot flat"
 
 
 def test_slot_enumeration_ignores_non_slot_nodes():
@@ -101,7 +102,7 @@ def test_failed_enumeration_cannot_report_children():
     with pytest.raises(ValueError):
         result("pon", PON, "ont", "ok")
     with pytest.raises(ValueError):
-        result("pon", PON, "ont", "ok", command="show equipment ont interface")  # missing read_scope
+        result("pon", PON, "ont", "ok", command="show equipment ont status pon")  # missing read_scope
     item = result("pon", PON, "ont", "unsupported", error="command not supported")
     assert item["children"] == [] and item["status"] == "unsupported"
 
@@ -109,7 +110,7 @@ def test_failed_enumeration_cannot_report_children():
 def test_child_must_belong_to_requested_parent():
     with pytest.raises(UnknownIdentity):
         result("pon", PON, "ont", "ok", children=["1/1/5/2/1"],
-               command="show equipment ont interface", read_scope="device")
+               command="show equipment ont status pon", read_scope="device")
 
 
 def graph():
@@ -132,7 +133,7 @@ def test_coverage_requires_fresh_evidence_for_every_relation():
 def test_successful_discovery_certifies_only_the_enumerated_subtree():
     g = graph()
     g = attach_discovery(g, [
-        parse_ont_serials(ont_table(ONT), PON),
+        parse_ont_status(status_table(ONT), PON),
         parse_ont_slots(slot_config(SLOT), ONT),
         enumerate_children("ont_slot", SLOT, "uni", TERMINATOR),
     ])
@@ -146,7 +147,7 @@ def test_successful_discovery_certifies_only_the_enumerated_subtree():
 def test_failed_discovery_keeps_cached_children_visible_but_blocks_coverage():
     g = graph()
     g = attach_discovery(g, [
-        parse_ont_serials(ont_table(ONT), PON),
+        parse_ont_status(status_table(ONT), PON),
         result("ont", ONT, "ont_slot", "error", error="timeout"),
     ])
     manifest = coverage(g, "pon", PON)
@@ -158,7 +159,7 @@ def test_failed_discovery_keeps_cached_children_visible_but_blocks_coverage():
 def test_new_child_from_discovery_is_added_to_the_graph():
     g = graph()
     new_ont = PON + "/4"
-    g = attach_discovery(g, [parse_ont_serials(ont_table(ONT, new_ont), PON)])
+    g = attach_discovery(g, [parse_ont_status(status_table(ONT, new_ont), PON)])
     assert node_key("ont", new_ont) in {n["key"] for n in g["nodes"]}
     manifest = coverage(g, "pon", PON)
     assert manifest["complete"] is False  # new ONT still needs slot discovery
@@ -166,7 +167,7 @@ def test_new_child_from_discovery_is_added_to_the_graph():
 
 def test_duplicate_or_unknown_discovery_results_are_rejected():
     g = graph()
-    item = parse_ont_serials(ont_table(ONT), PON)
+    item = parse_ont_status(status_table(ONT), PON)
     with pytest.raises(ValueError):
         attach_discovery(g, [item, item])
     bad = dict(item, parent=node_key("pon", "1/1/9/9"))
@@ -284,9 +285,33 @@ def test_invalid_source_is_not_confirmed_absence(output):
 
 
 def test_table_requires_recognized_header_and_matching_footer_count():
-    for output in ("", "garbled response", ont_table(ONT) + "\ninterface count : 2", "\n".join(ont_table(ONT).splitlines()[:-1])):
+    complete = status_table(ONT)
+    for output in ("", "garbled response", complete.replace("pon count : 1", "pon count : 2"),
+                   "\n".join(line for line in complete.splitlines() if "count" not in line),
+                   complete.replace("1/1/5/1   ", "1/1/5/2   ", 1)):  # row's pon column names another PON
         with pytest.raises(UnknownIdentity):
-            parse_ont_serials(output, PON)
+            parse_ont_status(output, PON)
+
+
+def test_the_status_table_lists_an_ont_the_index_omits():
+    # ISAM-HOST-01 (2026-11-29): two configured ONTs that never came up were in the status table
+    # and the configuration, not in 'show equipment ont interface'. Discovery reads the table.
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.discovery import adapter_for
+    assert adapter_for("pon", "ont")["command"] == "show equipment ont status pon"
+    scoped = adapter_for("pon", "ont", PON)
+    assert scoped["command"] == "show equipment ont status pon " + PON and scoped["read_scope"] == "scoped"
+    item = parse_ont_status(status_table(ONT, PON + "/7"), PON, scoped["command"], "scoped")
+    assert item["children"] == [ONT, PON + "/7"] and item["read_scope"] == "scoped"
+
+
+def test_a_scoped_status_table_with_another_pons_ont_is_not_understood():
+    with pytest.raises(UnknownIdentity):
+        parse_ont_status(status_table(ONT, "1/1/5/2/1"), PON, "show equipment ont status pon " + PON, "scoped")
+
+
+def test_spinner_residue_in_the_status_table_is_removed():
+    table = status_table(ONT).replace("1/1/5/1   ", "-\\|/ 1/1/5/1   ", 1)
+    assert parse_ont_status(table, PON)["children"] == [ONT]
 
 
 def test_invalid_relation_is_rejected_even_with_no_children():
@@ -326,7 +351,7 @@ def test_bonding_and_lag_sources_do_not_confuse_underlying_ports():
 def test_successful_reenumeration_retires_only_the_current_relation_edges():
     g = graph()
     snapshot = json.loads(json.dumps(g))
-    g = attach_discovery(g, [parse_ont_serials(ont_table(), PON)])
+    g = attach_discovery(g, [parse_ont_status(status_table(), PON)])
     assert g != snapshot
     manifest = coverage(g, "pon", PON)
     assert manifest["complete"] is True
@@ -338,7 +363,7 @@ def test_successful_reenumeration_retires_only_the_current_relation_edges():
 
 def test_incremental_evidence_is_preserved_and_new_children_have_edges():
     g = build_graph({"pon_interfaces": [{"name": PON}]}, "M")
-    g = attach_discovery(g, [parse_ont_serials(ont_table(ONT), PON)])
+    g = attach_discovery(g, [parse_ont_status(status_table(ONT), PON)])
     g = attach_discovery(g, [parse_ont_slots(slot_config(SLOT), ONT)])
     assert len(g["discovery"]) == 2
     assert {"source": node_key("pon", PON), "relation": "contains", "target": node_key("ont", ONT)} in g["edges"]
@@ -350,13 +375,13 @@ def test_incremental_evidence_is_preserved_and_new_children_have_edges():
 
 def test_unordered_batch_handles_children_discovered_in_the_same_batch():
     g = build_graph({"pon_interfaces": [{"name": PON}]}, "M")
-    g = attach_discovery(g, [parse_ont_slots(slot_config(SLOT), ONT), parse_ont_serials(ont_table(ONT), PON)])
+    g = attach_discovery(g, [parse_ont_slots(slot_config(SLOT), ONT), parse_ont_status(status_table(ONT), PON)])
     assert len(g["discovery"]) == 2
 
 
 def test_stale_future_and_previous_job_evidence_never_certify_freshness():
     stamp = "2026-11-20T10:00:00Z"
-    g = attach_discovery(graph(), [dict(parse_ont_serials(ont_table(), PON), collected_at=stamp)])
+    g = attach_discovery(graph(), [dict(parse_ont_status(status_table(), PON), collected_at=stamp)])
     assert coverage(g, "pon", PON, now="2026-11-20T10:01:00Z")["complete"] is True
     assert coverage(g, "pon", PON, now="2026-11-20T10:10:00Z")["complete"] is False
     assert coverage(g, "pon", PON, now="2026-11-20T09:00:00Z")["complete"] is False
@@ -364,7 +389,7 @@ def test_stale_future_and_previous_job_evidence_never_certify_freshness():
 
 
 def test_discovery_record_cannot_fake_source_or_timestamp():
-    item = parse_ont_serials(ont_table(), PON)
+    item = parse_ont_status(status_table(), PON)
     for mutation in ({"command": "show something else"}, {"read_scope": "scoped"}, {"collected_at": "yesterday"},
                      {"collected_at": "2026-11-20T10:00:00"}, {"status": "maybe"}):
         with pytest.raises(ValueError):
@@ -615,7 +640,7 @@ def test_uni_subtree_coverage_includes_bridge_and_vlan_port_relations():
     g = build_graph({"equipment_onts": {"interfaces": [{"ont_idx": ONT}], "slots": [{"ont_slot_idx": SLOT}]},
                      "ethernet_onts": [{"uni_idx": UNI}], "pon_interfaces": [{"name": PON}]}, "M")
     g = attach_discovery(g, [
-        parse_ont_serials(ont_table(ONT), PON),
+        parse_ont_status(status_table(ONT), PON),
         parse_ont_slots(slot_config(SLOT), ONT),
         enumerate_children("ont_slot", SLOT, "uni", flat("configure ethernet ont %s admin-state up" % UNI)),
     ])
@@ -791,3 +816,13 @@ def test_scoped_reads_map_device_answers_and_share_one_reply():
     missing = enumerate_request({}, lambda: Conn("Error : specified lower-interface does not exist"),
                                 prepare("uni", UNI, "bridge_port"), False)
     assert missing["status"] != "ok" and missing["children"] == []
+
+
+def test_an_alarm_message_after_the_status_table_is_not_a_row():
+    # The device prints asynchronous alarms into a reply (ISAM-HOST-01, after the footer).
+    table = status_table(ONT) + "\n\n26/11/29 19:05:00 major alarm occurred for ont 1/1/7/15/14 (service affecting)\n"
+    assert parse_ont_status(table, PON)["children"] == [ONT]
+    inside = status_table(ONT).replace("-" * 110 + "\npon count", "26/11/29 19:05:00 major alarm occurred for ont 1/1/7/15/14\n"
+                                       + "-" * 110 + "\npon count", 1)
+    with pytest.raises(UnknownIdentity):
+        parse_ont_status(inside, PON)

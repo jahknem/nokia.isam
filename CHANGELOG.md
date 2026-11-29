@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Topology: ONTs of a PON from the status table, ONT slots from their node
+
+- Fix: PON -> ONT discovery read `show equipment ont interface`, which lists only ONTs
+  with equipment data. On ISAM-HOST-01 it omitted two configured ONTs that had never come
+  up (1279 rows for 1281 configured ONTs), so discovery confirmed their absence. It now
+  reads the ONT status table, which lists every configured ONT (1281 of 1281):
+  `show equipment ont status pon <pon>` for one PON (`read_scope: scoped`, about 0.5 s
+  per PON instead of the 9.4 s index; no `allow_broad_read` needed), the whole table for
+  more than `SCOPED_MAX_PARENTS` parents. The footer count must match the rows; text
+  after the footer (asynchronous alarm messages) is ignored. A PON the device says does
+  not exist has no ONTs.
+- ONT -> ONT slot reads `info configure equipment ont slot flat` instead of the whole
+  `info configure equipment ont flat` (ISAM-HOST-01: 9.9 s instead of 64.7 s; the slot node
+  holds exactly the whole reply's slot lines).
+- `ont_serials` (`isam_facts`) documents that the index can omit configured ONTs: to
+  check whether a serial is in use, use `ont_status`.
+- Upgrade note: discovery results recorded before name the old commands and no longer
+  attach to a graph; re-run discovery.
+
 ### Non-LT card refresh planning
 
 - Refresh planning no longer raises `NotEncodable` for NT, VLT or ACU cards on
