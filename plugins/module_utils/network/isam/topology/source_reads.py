@@ -23,6 +23,7 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.read_outco
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.discovery import (
     adapter_for,
     combine_flat_replies,
+    probed_adapter,
     _validate_parent,
     enumerate_children,
     parse_ont_slots,
@@ -108,10 +109,21 @@ def scoped_allowed(requests):
     return len(addresses) <= SCOPED_MAX_PARENTS
 
 
-def prepare(kind, identity, child_kind, scoped=True):
+# Single-instance reads one round may spend when probing is on (docs/probed-enumeration.md):
+# the scoped reads, planned exactly as with probing off, then the probes.
+PROBE_BUDGET = 64
+
+ENUMERATIONS = ("source", "auto", "probed")
+
+
+def prepare(kind, identity, child_kind, scoped=True, rule=None, probe=False, fallback=False):
     """(kind, parent identity, child kind, adapter) of one request; raises UnknownIdentity.
 
     ``scoped``: use a scoped source where one applies (see scoped_allowed).
+    ``rule``: the children a rule expects (topology/probes.py), or None. With ``probe``
+    the relation is read by probing them; otherwise a whole-source result is compared with
+    the rule (rule_drift). ``fallback``: a probed relation left unconfirmed reads its
+    whole source (enumeration 'auto').
 
     A bridge-port parent is given as "<port kind>:<port identity>" (module parameter)
     or as the (port kind, port identity) pair the planner uses.
@@ -121,7 +133,148 @@ def prepare(kind, identity, child_kind, scoped=True):
     _validate_parent(kind, identity)
     if kind == "bridge_port":
         identity = decode("bridge_port", identity)[1]
-    return kind, identity, child_kind, adapter_for(kind, child_kind, identity if scoped else None)
+    adapter = dict(adapter_for(kind, child_kind, identity if scoped else None))
+    if probe:
+        if not rule:
+            raise UnknownIdentity("A probed relation needs the children its rule expects")
+        whole = adapter
+        adapter = dict(probed_adapter(kind, child_kind) or {})
+        if not adapter:
+            raise UnknownIdentity("No probed source for %s -> %s" % (kind, child_kind))
+        if fallback:
+            adapter["fallback"] = whole
+    if rule:
+        adapter["rule"] = list(rule)
+    return kind, identity, child_kind, adapter
+
+
+def plan_round(requests, sources, enumeration, rule_for):
+    """The plan of one discovery round: (scoped, {(kind, identity, child kind): rule}).
+
+    ``scoped`` is exactly the decision with probing off (scoped_allowed). With enumeration
+    'auto' or 'probed', the relations to probe are the ones with a rule (``rule_for(kind,
+    identity, child_kind)`` returns the expected children, or None) whose whole source is
+    not already in ``sources``, smallest first, within PROBE_BUDGET reads less the scoped
+    reads. Every relation with a rule is in ``rules`` (for rule_drift); ``probed`` names
+    the ones to probe.
+    """
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.discovery import (
+        SCOPED_SOURCES,
+    )
+    triples = [(r[0], r[1], r[2]) for r in requests]
+    scoped = scoped_allowed(triples)
+    rules, probed = {}, set()
+    slot_reads_before = getattr(rule_for, "slot_reads", 0)
+    for triple in triples:
+        rule = rule_for(*triple)
+        if rule:
+            rules[_key(triple)] = rule
+    if enumeration == "source" or not rules:
+        return scoped, rules, probed
+    scoped_reads = len({_key((k, i, "")) for k, i, c in triples if (k, c) in SCOPED_SOURCES}) if scoped else 0
+    # The slot-line reads this round made to find its UNI rules are reads of the budget too.
+    budget = PROBE_BUDGET - scoped_reads - (getattr(rule_for, "slot_reads", 0) - slot_reads_before)
+    candidates = []
+    for triple in triples:
+        rule = rules.get(_key(triple))
+        if not rule:
+            continue
+        whole = adapter_for(triple[0], triple[2])
+        if any(command in sources for command in whole.get("commands") or (whole["command"],)):
+            continue  # the whole source is already read this run: reuse it
+        candidates.append((len(rule), _key(triple)))
+    for cost, key in sorted(candidates):
+        if cost <= budget:
+            probed.add(key)
+            budget -= cost
+    return scoped, rules, probed
+
+
+SLOT_LINE_COMMAND = "info configure equipment ont slot %s flat detail"
+
+
+def rule_reader(sources, connection, enumeration, planned_types):
+    """``rule_for(kind, identity, child_kind)`` -> the expected children, or None.
+
+    ``planned_types``: card -> planned type (the refresh context, or the module's request).
+    An ONT slot's line comes from the run's 'equipment ont slot' node read when it is in
+    ``sources``; with probing on, otherwise from a slot-line read (cached in ``sources``).
+    A missing, unreadable or incomplete slot line is no rule.
+    """
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.node_reads import node_command
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.probes import (
+        expected_card_ports,
+        expected_unis,
+        slot_line_fields,
+    )
+
+    def text_of(command):
+        cached = sources.get(command)
+        return cached[0] if isinstance(cached, tuple) and cached[1] == "ok" else None
+
+    def rule_for(kind, identity, child_kind):
+        if kind == "card":
+            return expected_card_ports(identity, (planned_types or {}).get(identity), child_kind)
+        if (kind, child_kind) != ("ont_slot", "uni"):
+            return None
+        fields = slot_line_fields(text_of(node_command("equipment_onts", "slot")), identity)
+        if fields is None and enumeration != "source":
+            command = SLOT_LINE_COMMAND % identity
+            if command not in sources:
+                # Slot-line reads count against the round's budget (plan_round); past it a
+                # slot has no rule and its UNIs come from the whole source.
+                if rule_for.slot_reads >= PROBE_BUDGET:
+                    return None
+                rule_for.slot_reads += 1
+                try:
+                    sources[command] = (connection().get(command), "ok", utc_now())
+                except Exception as exc:
+                    sources[command] = exc
+            fields = slot_line_fields(text_of(command), identity)
+        return expected_unis(identity, *fields) if fields else None
+
+    rule_for.slot_reads = 0
+    return rule_for
+
+
+def _key(triple):
+    kind, identity, child_kind = triple
+    return kind, identity if isinstance(identity, str) else tuple(identity), child_kind
+
+
+def enumerate_probed(sources, connection, kind, identity, child_kind, adapter):
+    """The record of one probed relation: every expected child read on its own."""
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.probes import (
+        classify,
+        probe_command,
+    )
+    confirmed, unconfirmed, stamps = [], [], []
+    for child in adapter["rule"]:
+        command = probe_command(child_kind, child)
+        if command not in sources:
+            try:
+                sources[command] = (connection().get(command), "ok", utc_now())
+            except Exception as exc:  # the device's answer may arrive as an exception text
+                sources[command] = exc
+        cached = sources[command]
+        if isinstance(cached, Exception):
+            text, stamp = str(cached), utc_now()
+        else:
+            text, stamp = cached[0], cached[2]
+        try:
+            outcome = classify(child_kind, child, text)
+        except UnknownIdentity:
+            error = ("%s (%s)" % (error_class(cached), type(cached).__name__) if isinstance(cached, Exception)
+                     else "source_not_understood")
+            return result(kind, identity, child_kind, "error", command=adapter["command"], read_scope="probed",
+                          error=error)
+        stamps.append(stamp)
+        (confirmed if outcome == "confirmed" else unconfirmed).append(child)
+    if unconfirmed:
+        return result(kind, identity, child_kind, "error", command=adapter["command"], read_scope="probed",
+                      error="expected_child_missing", unconfirmed=unconfirmed)
+    return result(kind, identity, child_kind, "ok", confirmed, command=adapter["command"],
+                  collected_at=min(stamps), read_scope="probed", bound="rule")
 
 
 def enumerate_request(sources, connection, request, allow_broad_read):
@@ -132,6 +285,27 @@ def enumerate_request(sources, connection, request, allow_broad_read):
     and the source is read once. A record's ``collected_at`` is the time the source was
     read, not the time it was parsed. Raises UnknownIdentity for a source not understood.
     """
+    kind, identity, child_kind, adapter = request
+    if adapter.get("read_scope") == "probed":
+        found = enumerate_probed(sources, connection, kind, identity, child_kind, adapter)
+        whole = adapter.get("fallback")
+        if found.get("error") == "expected_child_missing" and whole is not None and (
+                allow_broad_read or whole["read_scope"] not in ("device", "family")):
+            # enumeration 'auto': the unconfirmed relation reads its whole source; the
+            # record is that read's (scope, command, time), compared with the rule.
+            return enumerate_request(sources, connection,
+                                     (kind, identity, child_kind, dict(whole, rule=adapter["rule"])),
+                                     allow_broad_read)
+        return found
+    found = _enumerate_source(sources, connection, request, allow_broad_read)
+    rule = adapter.get("rule")
+    if rule and found["status"] == "ok" and set(found["children"]) != set(rule):
+        found["rule_drift"] = {"expected": len(rule), "found": len(found["children"])}
+    return found
+
+
+def _enumerate_source(sources, connection, request, allow_broad_read):
+    """The record of one relation read from its declared (whole or scoped) source."""
     kind, identity, child_kind, adapter = request
     command, read_scope = adapter["command"], adapter["read_scope"]
     if read_scope in ("device", "family") and not allow_broad_read:

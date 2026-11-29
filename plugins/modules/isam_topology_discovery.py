@@ -81,6 +81,34 @@ options:
         required: true
         choices: [rack, shelf, card, applique, ont, ont_slot, uni, pon, xdsl_line, ethernet_port, cage, bonding_group,
                   lag, channel_pair, transceiver, bridge_port, vlan_port, uplink]
+      planned_type:
+        description: As I(planned_type), for this request (overrides the top-level I(planned_type)).
+        type: str
+  planned_type:
+    description:
+      - For C(kind=card), the planned type of the card (for example C(fglt-b)). It is the rule input for
+        probing its ports with I(enumeration) C(probed) or C(auto). Without it the ports of the card are
+        read from the whole source.
+    type: str
+    version_added: "1.2.0"
+  enumeration:
+    description:
+      - How the child relations are enumerated (see C(docs/probed-enumeration.md) in the collection).
+      - C(source) reads every relation from its declared source, as before.
+      - C(probed) reads the relations that have a rule (the ports of a card of a known planned type, the
+        UNIs of an ONT slot of type C(ethernet)) by probing every expected child with its own read
+        (C(show interface port <port>)). The relation is C(ok) only when every expected child is
+        confirmed. Its record then has C(read_scope=probed), C(bound=rule) and C(discovery_version=2),
+        because the upper bound of the children comes from the rule, not from the device. An expected
+        child not confirmed makes the relation an error (C(expected_child_missing), C(unconfirmed)).
+      - C(auto) probes like C(probed). A relation left unconfirmed then reads its whole source (with
+        I(allow_broad_read)).
+      - At most 64 single-instance reads per call when probing is on, the scoped reads first as with
+        C(source). Relations that do not fit read their whole source.
+    type: str
+    choices: [source, auto, probed]
+    default: source
+    version_added: "1.2.0"
   allow_broad_read:
     description:
       - Explicitly permit the device/family-wide enumeration source declared
@@ -182,7 +210,7 @@ discovery:
       description: Topology graph schema version.
       type: int
     discovery_version:
-      description: Discovery result contract version.
+      description: Discovery result contract version (2 for probed records, else 1).
       type: int
     parent:
       description: Graph node key of the parent.
@@ -201,7 +229,7 @@ discovery:
       description: The read command used, when status is C(ok).
       type: str
     read_scope:
-      description: True breadth of the enumeration source (C(device), C(family) or C(scoped)).
+      description: True breadth of the enumeration source (C(device), C(family), C(scoped) or C(probed)).
       type: str
     collected_at:
       description: UTC timestamp of the enumeration.
@@ -217,6 +245,18 @@ discovery:
     source:
       description: Evidence source.
       type: str
+    bound:
+      description: C(rule) on a probed record, the upper bound of the children comes from the rule.
+      type: str
+    unconfirmed:
+      description: On a failed probed record, the expected children no read confirmed.
+      type: list
+      elements: str
+    rule_drift:
+      description: >-
+        When a whole-source read found another number of children than the rule expects
+        (C(expected), C(found)). Only present when there is one.
+      type: dict
 changed:
   description: Always false; this module only reads.
   returned: always
@@ -228,12 +268,15 @@ from ansible_collections.ansible.netcommon.plugins.module_utils.network.common.r
     get_resource_connection,
 )
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.identity import UnknownIdentity
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.discovery import _validate_parent
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.source_reads import (
     CHILD_KINDS,
     KINDS,
+    _key,
     enumerate_request,
+    plan_round,
     prepare,
-    scoped_allowed,
+    rule_reader,
 )
 
 
@@ -248,7 +291,10 @@ def main():
                 kind=dict(type="str", required=True, choices=KINDS),
                 identity=dict(type="str", required=True),
                 child_kind=dict(type="str", required=True, choices=CHILD_KINDS),
+                planned_type=dict(type="str"),
             )),
+            planned_type=dict(type="str"),
+            enumeration=dict(type="str", choices=["source", "auto", "probed"], default="source"),
         ),
         required_one_of=[["kind", "requests"]],
         mutually_exclusive=[["kind", "requests"], ["identity", "requests"], ["child_kind", "requests"]],
@@ -258,12 +304,18 @@ def main():
     params = module.params
     batch = params["requests"] is not None
     wanted = params["requests"] if batch else [
-        {"kind": params["kind"], "identity": params["identity"], "child_kind": params["child_kind"]}]
-    try:
-        scoped = scoped_allowed([(item["kind"], item["identity"], item["child_kind"]) for item in wanted])
-        prepared = [prepare(item["kind"], item["identity"], item["child_kind"], scoped) for item in wanted]
-    except UnknownIdentity as exc:
-        module.fail_json(msg=str(exc), changed=False)
+        {"kind": params["kind"], "identity": params["identity"], "child_kind": params["child_kind"],
+         "planned_type": params["planned_type"]}]
+    enumeration = params["enumeration"]
+    # The planned type of a card is the rule input for its ports; without one, no rule. The
+    # top-level planned_type applies to every card request that names none.
+    planned = {}
+    for item in wanted:
+        card_type = item.get("planned_type") or params["planned_type"]
+        if item["kind"] != "card" or not card_type:
+            continue
+        if planned.setdefault(item["identity"], card_type) != card_type:
+            module.fail_json(msg="conflicting planned_type for card %s" % item["identity"], changed=False)
 
     # Read-only: enumeration never changes the device, so check mode reads like a normal run.
     connections = []
@@ -274,6 +326,23 @@ def main():
         return connections[0]
 
     sources = {}
+    try:
+        for item in wanted:
+            _validate_parent(item["kind"], item["identity"])
+        triples = [(item["kind"], item["identity"], item["child_kind"]) for item in wanted]
+        # A request's parent and relation are checked before any read (as before).
+        for triple in triples:
+            prepare(*triple)
+        rule_for = rule_reader(sources, connection, enumeration, planned)
+        scoped, rules, probed = plan_round(triples, sources, enumeration, rule_for)
+        prepared = []
+        for triple in triples:
+            key = _key(triple)
+            prepared.append(prepare(*triple, scoped=scoped, rule=rules.get(key), probe=key in probed,
+                                    fallback=enumeration == "auto"))
+    except UnknownIdentity as exc:
+        module.fail_json(msg=str(exc), changed=False)
+
     try:
         discoveries = [enumerate_request(sources, connection, request, params["allow_broad_read"]) for request in prepared]
     except UnknownIdentity as exc:

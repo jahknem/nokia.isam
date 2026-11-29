@@ -1,6 +1,6 @@
 # Probed enumeration: expected children, each confirmed by its own read (design)
 
-Status: accepted (decisions below), not implemented. Read-only evidence from ISAM-HOST-01 (FX-8, GPON, 1281
+Status: implemented (opt-in, `enumeration`), live equivalence pending. Read-only evidence from ISAM-HOST-01 (FX-8, GPON, 1281
 ONTs) and ISAM-LAB-01 (lab: GPON fglt-b, xDSL ndlt-f, Ethernet nelt-b, vectoring
 ndps-c), 2026-11-29. Revised after an independent review against `origin/main`.
 

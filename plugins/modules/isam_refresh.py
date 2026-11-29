@@ -61,6 +61,24 @@ options:
         is incomplete.
     type: bool
     default: false
+  enumeration:
+    description:
+      - How the child relations are enumerated (see C(docs/probed-enumeration.md) in the collection).
+      - C(source) reads every relation from its declared source, as before.
+      - C(probed) reads the relations that have a rule (the card ports of a card of a known planned
+        type, the UNIs of an ONT slot of type C(ethernet)) by probing every expected child with its own
+        read (C(show interface port <port>)). The relation is C(ok) only when every expected child is
+        confirmed. Its record then has C(read_scope=probed), C(bound=rule) and C(discovery_version=2),
+        because the upper bound of the children comes from the rule, not from the device. An expected child
+        not confirmed makes the relation an error (C(expected_child_missing), C(unconfirmed)).
+      - C(auto) probes like C(probed). A relation left unconfirmed then reads its whole source (with
+        I(allow_broad_read)).
+      - At most 64 single-instance reads per discovery round when probing is on, the scoped reads first as
+        with C(source). Relations that do not fit read their whole source.
+    type: str
+    choices: [source, auto, probed]
+    default: source
+    version_added: "1.2.0"
   return_data:
     description: Include the configuration read results (C(reads)), credentials removed.
     type: bool
@@ -105,6 +123,13 @@ refresh:
     references:
       description: The shared definitions read, with their status.
       type: list
+    rule_drift:
+      description:
+        - Relations with a rule whose whole-source read found another number of children than the rule
+          expects (C(parent), C(child_kind), C(expected), C(found)). Only present when there is one.
+        - A drift means the rule is wrong for this device; probing that type is then not trustworthy.
+      type: list
+      returned: when a whole-source read disagreed with a rule
     not_applicable:
       description: Sections and child kinds the card-type rules exclude, with the reason.
       type: list
@@ -122,7 +147,7 @@ refresh:
       description: The discovery records (see isam_topology_discovery).
       type: list
     stats:
-      description: Run statistics (seconds, discovery rounds and requests, source reads, configuration reads, ids read).
+      description: Run statistics (seconds, discovery rounds and requests, source reads, probed relations and probes, configuration reads, ids read).
       type: dict
     reads:
       description: The configuration read results (see isam_read), when I(return_data) is true.
@@ -151,6 +176,7 @@ def main():
             sections=dict(type="list", elements="str"),
             allow_broad_read=dict(type="bool", default=False),
             return_data=dict(type="bool", default=False),
+            enumeration=dict(type="str", choices=["source", "auto", "probed"], default="source"),
         ),
         supports_check_mode=True,
     )
@@ -163,7 +189,8 @@ def main():
     module._connection = get_resource_connection(module)
     try:
         outcome = run(module, (params["kind"], params["identity"]), sections=params["sections"],
-                      allow_broad_read=params["allow_broad_read"], data=params["return_data"])
+                      allow_broad_read=params["allow_broad_read"], data=params["return_data"],
+                      enumeration=params["enumeration"])
     except (UnknownIdentity, RefreshNotConverged) as exc:
         module.fail_json(msg=str(exc), changed=False)
     module.exit_json(changed=False, refresh=outcome)

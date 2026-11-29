@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+### Probed enumeration (opt-in): card ports and UNIs without the whole source
+
+- New option `enumeration` (`source` default, `auto`, `probed`) on `isam_refresh` and
+  `isam_topology_discovery` (docs/probed-enumeration.md). With probing on, card → PON /
+  xDSL line / Ethernet port / bonding group / LAG (cards of a planned type in
+  `topology/cards.py`) and ONT slot → UNI (slot type `ethernet`, one UNI per data port)
+  are enumerated by reading every expected child on its own
+  (`show interface port <port>`) instead of the whole `show interface port` (68 s on
+  ISAM-HOST-01) or `info configure ethernet ont flat` (26 s).
+- A probed relation is `ok` only when every expected child is confirmed; its record has
+  `read_scope: probed`, `bound: rule` and `discovery_version: 2`. The upper bound of the
+  children comes from the rule. An expected child not confirmed is an error
+  (`expected_child_missing`, `unconfirmed`), never fewer children. `auto` then reads the
+  whole source (with `allow_broad_read`).
+- At most 64 single-instance reads per round when probing is on, scoped reads first as
+  with `source`; a whole source already read in the run is reused, never probed.
+- `rule_drift`: a whole-source read of a relation with a rule that found another number
+  of children than the rule expects (outcome of `isam_refresh`, field of the discovery
+  record). Present only when there is a drift.
+- `isam_topology_discovery` takes the card's `planned_type` (top level, as the default for
+  every card request, or per request; conflicting types for one card fail) as the rule
+  input; an ONT slot's line is read with one slot read, counted against the budget.
+- With probing on, `isam_refresh` statistics add `probed_relations` and `probes`.
+- With `enumeration: source` nothing changes: same reads, version 1 records, same
+  statistics, same scoped limit (32 parents).
+
 ### `equipment_onts`: read only the sections you need
 
 - `isam_equipment_onts` has the `sections` option of `isam_equipment` (with
