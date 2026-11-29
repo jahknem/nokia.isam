@@ -51,6 +51,7 @@ def test_catalog_reuses_targeted_identities_and_only_stores_direct_neighbors():
 
 @pytest.mark.parametrize("decoder,value,expected", [
     ("card", "nt-a", ("card", "nt-a")),
+    ("card", "acu:1/1", ("card", "acu:1/1")),
     ("card", "vlt:1/1/63", ("card", "vlt:1/1/63")),
     ("lt_card", "1/1/6", ("card", "lt:1/1/6")),
     ("cage", "lt:1/1/5:cage:16", ("cage", "lt:1/1/5:cage:16")),
@@ -125,6 +126,23 @@ def test_controller_port_does_not_invent_a_shelf_or_make_linecards_its_children(
     assert not any(n["kind"] == "uplink" for n in graph["nodes"])
     assert any(g["reason"] == "unknown_owner" for g in graph["gaps"])
     assert not edge(graph, ("card", "nt-a"), "contains", ("card", "lt:1/1/5"))
+
+
+def test_acu_slot_is_a_shelf_owned_card_not_an_unknown_owner():
+    # 'configure equipment slot acu:<rack>/<shelf>' is a documented slot form
+    # (CLI Table 5.4-1) and present on FX-8 shelves (ISAM-HOST-01, ISAM-HOST-01).
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.identity import parent_of
+
+    graph = build_graph({"isam_equipment": {"slots": [{"id": "acu:1/1"}]}}, "M")
+    assert edge(graph, ("shelf", "1/1"), "contains", ("card", "acu:1/1"))
+    assert not [gap for gap in graph["gaps"] if gap["reason"] == "unknown_owner"]
+    assert parent_of("card", "acu:2/3") == ("shelf", "2/3")
+
+
+@pytest.mark.parametrize("value", ["acu:1", "acu:1/1/1", "acu:x/1", "acu:1/1:x"])
+def test_malformed_acu_slots_are_still_rejected(value):
+    with pytest.raises(UnknownIdentity):
+        decode("card", value)
 
 
 def test_missing_profiles_unknown_references_and_unmapped_resources_are_gaps():

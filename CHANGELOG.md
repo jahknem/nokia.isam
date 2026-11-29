@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### ACU slot identity
+
+- The documented `acu:<rack>/<shelf>` equipment slot is now a shelf-owned `card`.
+  Card discovery no longer rejects the whole slot source on FX-8 shelves (ISAM-HOST-01,
+  ISAM-HOST-01) because of `configure equipment slot acu:1/1`, and an ACU slot from
+  `isam_equipment.slots` gets a resource-graph edge instead of an `unknown_owner` gap.
+  Transceiver identities under `acu:` remain unmodelled.
+
 ### One registry of family reads (facts and topology discovery)
 
 - `facts/node_reads.py` writes each family's device reads down once (node commands,

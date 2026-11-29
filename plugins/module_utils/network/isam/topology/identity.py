@@ -15,6 +15,12 @@ DEPTHS = {"rack": 1, "shelf": 2, "pon": 4, "ont": 5, "ont_slot": 6,
 # inventory / diagnostics sfp position syntax).
 CAGE_TYPES = ("sfp", "xfp", "qsfp", "cfp", "sfp1", "sfp2", "xfp1", "xfp2")
 
+# The equipment CLI documents 'acu:<rack>/<shelf>' as a slot (Table 5.4-1,
+# 'Slot Configuration Command'); the alarm/control unit sits in that shelf.
+# Its two-part address needs its own parent rule: the generic card rule drops
+# the final slot component, which would turn shelf 1/1 into rack 1.
+_ACU_CARD = re.compile(r"acu:[0-9]+/[0-9]+")
+
 # Optical IHUB port forms observed through `show port` on FANT-F/FANT-G.
 # This is a different namespace from access-side `show interface port`, even
 # when an equipment transceiver position has exactly the same spelling.
@@ -136,7 +142,7 @@ def decode(decoder, value, known_ports=()):
     elif decoder == "lt_card" and numeric(value, 3):
         return "card", "lt:" + value
     elif decoder == "card" and isinstance(value, str):
-        if re.fullmatch(r"(?:lt|vlt):[0-9]+/[0-9]+/[0-9]+|nt-[ab]", value):
+        if re.fullmatch(r"(?:lt|vlt):[0-9]+/[0-9]+/[0-9]+|nt-[ab]", value) or _ACU_CARD.fullmatch(value):
             return "card", value
     elif decoder == "cage" and isinstance(value, str):
         if re.fullmatch(r"lt:[0-9]+/[0-9]+/[0-9]+:cage:[0-9]+", value):
@@ -249,6 +255,8 @@ def parent_of(kind, identity):
     if kind == "card":
         if identity in ("nt-a", "nt-b"):
             return "msan", ""
+        if isinstance(identity, str) and _ACU_CARD.fullmatch(identity):
+            return "shelf", identity.split(":", 1)[1]
         return "shelf", identity.split(":", 1)[1].rsplit("/", 1)[0]
     if kind in ("pon", "xdsl_line", "ethernet_port", "bonding_group", "lag", "channel_pair"):
         return "card", "lt:" + identity.rsplit("/", 1)[0]
