@@ -192,7 +192,11 @@ def test_the_budget_counts_scoped_reads_first_then_the_smallest_probed_relations
     cards = [("card", "lt:1/1/%d" % c, "pon") for c in (5, 6, 7)]                # 16 probes each
     rule = dict((t, ["%s/%d" % (t[1][3:], n) for n in range(1, 17)]) for t in cards)
     scoped, _rules, probed = source_reads.plan_round(unis + cards, {}, "probed", rules_of(rule))
-    assert scoped and len(probed) == 2  # 64 - 30 = 34 reads: two cards, the third reads the port table
+    # 64 - 30 = 34 reads: the three cards' 48 probes share one port table and do not fit,
+    # so the table is read once for all of them (never two probed and one from the table).
+    assert scoped and probed == set()
+    _scoped, _rules, probed = source_reads.plan_round(unis[:10] + cards, {}, "probed", rules_of(rule))
+    assert probed == {source_reads._key(t) for t in cards}  # 64 - 10 = 54 >= 48
 
 
 def test_a_whole_source_already_read_this_run_is_reused_not_probed():
@@ -311,8 +315,9 @@ def test_slot_line_reads_count_against_the_budget_and_stop_at_it():
     rule_for = source_reads.rule_reader({}, lambda: device, "probed", {})
     triples = [("ont_slot", s, "uni") for s in slots]
     _scoped, rules, probed = source_reads.plan_round(triples, {}, "probed", rule_for)
-    # 40 slot reads + 40 probes > 64: the reads are counted, so not every relation is probed.
-    assert rule_for.slot_reads == 40 and len(rules) == 40 and len(probed) == 24
+    # 40 slot reads + 40 probes > 64: the reads are counted; the 40 UNI relations share one
+    # whole source, which then serves them all, so none is probed.
+    assert rule_for.slot_reads == 40 and len(rules) == 40 and probed == set()
     extra = "1/1/5/2/1/1"
     device.replies[source_reads.SLOT_LINE_COMMAND % extra] = (
         "configure equipment ont slot %s planned-card-type ethernet plndnumdataports 1\n#----" % extra)
@@ -338,3 +343,26 @@ def test_the_top_level_planned_type_applies_to_batch_requests_and_conflicts_fail
     args["requests"].append({"kind": "card", "identity": CARD, "child_kind": "pon", "planned_type": "nelt-b"})
     result = run_module(monkeypatch, "isam_topology_discovery", args, answer_by_prefix(replies))
     assert result.get("failed") and "conflicting planned_type" in result["msg"]
+
+
+def test_a_whole_source_is_probed_for_all_its_relations_or_none():
+    # 3 cards x 16 PONs share 'show interface port'; 48 fits in 64.
+    cards = [("card", "lt:1/1/%d" % c, "pon") for c in (5, 6, 7)]
+    rule = dict((t, ["%s/%d" % (t[1][3:], n) for n in range(1, 17)]) for t in cards)
+    _scoped, _rules, probed = source_reads.plan_round(cards, {}, "probed", rules_of(rule))
+    assert probed == {source_reads._key(t) for t in cards}
+    # 5 cards = 80 probes > 64: the port table is read once for all of them.
+    cards = [("card", "lt:1/1/%d" % c, "pon") for c in range(1, 6)]
+    rule = dict((t, ["%s/%d" % (t[1][3:], n) for n in range(1, 17)]) for t in cards)
+    _scoped, _rules, probed = source_reads.plan_round(cards, {}, "probed", rules_of(rule))
+    assert probed == set()
+
+
+def test_a_large_source_does_not_block_a_small_one():
+    # 70 UNIs (ethernet ont flat) do not fit; the card's 16 PONs (port table) still do.
+    unis = [("ont_slot", "1/1/5/1/%d/1" % n, "uni") for n in range(1, 71)]
+    pons = [("card", CARD, "pon")]
+    rule = dict((t, [t[1] + "/1"]) for t in unis)
+    rule[pons[0]] = PONS
+    _scoped, _rules, probed = source_reads.plan_round(unis + pons, {}, "probed", rules_of(rule))
+    assert probed == {source_reads._key(pons[0])}
