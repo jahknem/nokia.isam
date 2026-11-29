@@ -143,8 +143,10 @@ platform/firmware; narrower alternatives still need separate validation.
 | ONT slot → UNI | `info configure ethernet ont flat` | `family` |
 | Card → PON / xDSL line / Ethernet port / bonding group / LAG | `show interface port` | `device` |
 | Card → cage | `info configure interface cage flat` | `family` |
-| MSAN → rack / controller card / applique | `info configure equipment flat` | `family` |
-| Rack → shelf / shelf → LT or virtual card | `info configure equipment flat` | `family` |
+| MSAN → rack | `info configure equipment rack flat` + `info configure equipment shelf flat` (racks without a line of their own come from shelf identities) | `family` |
+| MSAN → controller card / shelf → LT or virtual card | `info configure equipment slot flat` | `family` |
+| MSAN → applique | `info configure equipment applique flat` | `family` |
+| Rack → shelf | `info configure equipment shelf flat` | `family` |
 | Card → channel pair (NGPON2) | `info configure channel-pair interface flat` | `family` |
 | Card / applique → transceiver cage | `show equipment transceiver-inventory` | `device` |
 | Controller card / NTIO applique → IHUB optical faceplate port (`uplink`) | `show port` | `device` |

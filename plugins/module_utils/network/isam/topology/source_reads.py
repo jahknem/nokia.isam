@@ -22,6 +22,7 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.fact
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.read_outcomes import error_class
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.discovery import (
     adapter_for,
+    combine_flat_replies,
     _validate_parent,
     enumerate_children,
     parse_ont_serials,
@@ -135,14 +136,24 @@ def enumerate_request(sources, connection, request, allow_broad_read):
     if read_scope in ("device", "family") and not allow_broad_read:
         return result(kind, identity, child_kind, "unsupported", command=command, read_scope=read_scope,
                       error="broad_enumeration_requires_allow_broad_read")
-    if command not in sources:
-        try:
-            reader = read_scoped if read_scope == "scoped" else read_source
-            response, status = reader(connection(), command)
-            sources[command] = (response, status, utc_now())
-        except Exception as exc:
-            sources[command] = exc
-    read = sources[command]
+    reader = read_scoped if read_scope == "scoped" else read_source
+    for part in adapter.get("commands") or (command,):
+        if part not in sources:
+            try:
+                response, status = reader(connection(), part)
+                sources[part] = (response, status, utc_now())
+            except Exception as exc:
+                sources[part] = exc
+    if "commands" in adapter:
+        # Several node reads (discovery.combine_flat_replies): an error or a non-ok part
+        # stands for the whole source; collected_at is the oldest part's read time.
+        parts = [sources[part] for part in adapter["commands"]]
+        failed = [part for part in parts if isinstance(part, Exception)]
+        not_ok = [part for part in parts if not isinstance(part, Exception) and part[1] != "ok"]
+        read = failed[0] if failed else not_ok[0] if not_ok else (
+            combine_flat_replies([part[0] for part in parts]), "ok", min(part[2] for part in parts))
+    else:
+        read = sources[command]
     if isinstance(read, Exception):
         # The exception text may echo device output (configuration); report only a
         # stable error class and the exception type, as ihub_config does.

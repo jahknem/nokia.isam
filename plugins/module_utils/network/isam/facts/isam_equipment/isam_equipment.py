@@ -6,8 +6,6 @@ __metaclass__ = type
 
 import shlex
 
-from ansible.module_utils.connection import ConnectionError
-
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.common import (
     iter_cli_fields,
 )
@@ -15,6 +13,11 @@ from ansible_collections.ansible.netcommon.plugins.module_utils.network.common i
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.facts_base import (
     get_targeted_config,
     unwrap_response,
+)
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.node_reads import (  # noqa: F401  (EQUIPMENT_NODES: public)
+    EQUIPMENT_NODES,
+    read_nodes,
+    whole_command,
 )
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.argspec.isam_equipment.isam_equipment import (
     Isam_equipmentArgs,
@@ -26,32 +29,19 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.rm_templat
 )
 
 
-# The whole resource, read node by node. 'info configure equipment flat' also renders the
-# configuration of every ONT, which is the equipment_onts family and not parsed here; the
-# device generates it slowly: on ISAM-HOST-01 (FX-8, GPON) that one command took 72.5 s for
-# 516 KB, its eleven equipment nodes 8.7 s. Measured 2026-11-29 (read-only) on four device
-# types (lab FX-8, ISAM-HOST-01, ISAM-HOST-01 7330 FTTN, ISAM-HOST-01 FX-4): the node reads hold
-# exactly the whole read's lines of these nodes, and the parsed facts are identical. The
-# whole read additionally lists replan, which is equipment_replan. The tuple is every node the template parses (a test keeps
-# it in step with the parsers).
-EQUIPMENT_NODES = (
-    "shelf", "slot", "applique", "protection-group", "diagnostics sfp", "protection-element", "rack",
-    "external-link-assign", "external-link-host", "envbox", "isam", "fan-tray",
-)
-WHOLE_READ = "info configure equipment flat"
+# The whole resource, read node by node (facts/node_reads.py): 'info configure equipment
+# flat' also renders the configuration of every ONT, which is the equipment_onts family and
+# not parsed here; the device generates it slowly: on ISAM-HOST-01 (FX-8, GPON) that one
+# command took 72.5 s for 516 KB, its equipment nodes 8.7 s. Measured 2026-11-29
+# (read-only) on four device types (lab FX-8, ISAM-HOST-01, ISAM-HOST-01 7330 FTTN, ISAM-HOST-01
+# FX-4): the node reads hold exactly the whole read's lines of these nodes, and the parsed
+# facts are identical.
+WHOLE_READ = whole_command("isam_equipment")
 
 
 def read_equipment_nodes(connection):
-    """The whole resource from its nodes; the previous whole read if any node read fails
-    (for example a release without one of the nodes), so the result never loses a node."""
-    replies = []
-    for node in EQUIPMENT_NODES:
-        try:
-            reply = unwrap_response(connection.get("info configure equipment %s flat" % node))
-        except ConnectionError:
-            return connection.get(WHOLE_READ)
-        replies.append(reply or "")
-    return "\n".join(replies)
+    """The whole resource from its nodes; the whole read if any node read fails."""
+    return read_nodes(connection, "isam_equipment")
 
 
 class Isam_equipmentFacts(object):

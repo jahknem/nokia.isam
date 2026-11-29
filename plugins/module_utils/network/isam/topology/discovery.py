@@ -22,6 +22,8 @@ from datetime import datetime, timezone
 import math
 import re
 
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.node_reads import node_command, whole_command
+
 from . import SCHEMA_VERSION, export_catalog
 from .graph import node_key
 from .identity import DEPTHS, UnknownIdentity, _vlan_suffix, decode, numeric, parent_of
@@ -32,8 +34,8 @@ DISCOVERY_VERSION = 1
 # the source read: "device" (whole MSAN) or "family" (whole resource family).
 # There is no "scoped" enumeration command for these relations on this platform.
 ENUMERATION = {
-    ("pon", "ont"): ("show equipment ont interface", "device"),
-    ("ont", "ont_slot"): ("info configure equipment ont flat", "family"),
+    ("pon", "ont"): (whole_command("ont_serials"), "device"),
+    ("ont", "ont_slot"): (whole_command("equipment_onts"), "family"),
 }
 
 # Validation provenance for the ENUMERATION adapters (both live-verified on
@@ -134,7 +136,7 @@ def parse_ont_serials(output, pon):
         if parent_of("ont", identity) == ("pon", pon):
             children.append(identity)
     return result("pon", pon, "ont", "ok", children,
-                  command="show equipment ont interface", read_scope="device")
+                  command=whole_command("ont_serials"), read_scope="device")
 
 
 def parse_ont_slots(output, ont):
@@ -150,7 +152,7 @@ def parse_ont_slots(output, ont):
         output, "configure equipment ont slot ", "ont_slot", "configure equipment ont ")
                 if parent_of("ont_slot", identity) == ("ont", ont)}
     return result("ont", ont, "ont_slot", "ok", sorted(children),
-                  command="info configure equipment ont flat", read_scope="family")
+                  command=whole_command("equipment_onts"), read_scope="family")
 
 
 # --- Source-driven enumeration -------------------------------------------------
@@ -164,7 +166,7 @@ def parse_ont_slots(output, ont):
 SOURCES = {
     "uni": {
         "parents": ("ont_slot",),
-        "command": "info configure ethernet ont flat",
+        "command": whole_command("ethernet_onts"),
         "read_scope": "family",
         "kind": "config",
         "prefix": "configure ethernet ont ",
@@ -176,21 +178,21 @@ SOURCES = {
     # (port table and config agreed for pon, ethernet-line and la-group on 4 devices).
     "pon": {
         "parents": ("card",),
-        "command": "show interface port",
+        "command": whole_command("interface_status"),
         "read_scope": "device",
         "kind": "port_table",
         "port_prefix": "pon:",
     },
     "xdsl_line": {
         "parents": ("card",),
-        "command": "show interface port",
+        "command": whole_command("interface_status"),
         "read_scope": "device",
         "kind": "port_table",
         "port_prefix": "xdsl-line:",
     },
     "ethernet_port": {
         "parents": ("card",),
-        "command": "show interface port",
+        "command": whole_command("interface_status"),
         "read_scope": "device",
         "kind": "port_table",
         "port_prefix": "ethernet-line:",
@@ -206,21 +208,21 @@ SOURCES = {
     },
     "bonding_group": {
         "parents": ("card",),
-        "command": "show interface port",
+        "command": whole_command("interface_status"),
         "read_scope": "device",
         "kind": "port_table",
         "port_prefix": "bonding:",
     },
     "lag": {
         "parents": ("card",),
-        "command": "show interface port",
+        "command": whole_command("interface_status"),
         "read_scope": "device",
         "kind": "port_table",
         "port_prefix": "la-group:",
     },
     "rack": {
         "parents": ("msan",),
-        "command": "info configure equipment flat",
+        "commands": (node_command("isam_equipment", "rack"), node_command("isam_equipment", "shelf"),),
         "read_scope": "family",
         "kind": "equipment_racks",
         "prefix": "configure equipment rack ",
@@ -228,7 +230,7 @@ SOURCES = {
     },
     "shelf": {
         "parents": ("rack",),
-        "command": "info configure equipment flat",
+        "commands": (node_command("isam_equipment", "shelf"),),
         "read_scope": "family",
         "kind": "config",
         "prefix": "configure equipment shelf ",
@@ -236,7 +238,7 @@ SOURCES = {
     },
     "card": {
         "parents": ("msan", "shelf"),
-        "command": "info configure equipment flat",
+        "commands": (node_command("isam_equipment", "slot"),),
         "read_scope": "family",
         "kind": "config",
         "prefix": "configure equipment slot ",
@@ -244,7 +246,7 @@ SOURCES = {
     },
     "applique": {
         "parents": ("msan",),
-        "command": "info configure equipment flat",
+        "commands": (node_command("isam_equipment", "applique"),),
         "read_scope": "family",
         "kind": "config",
         "prefix": "configure equipment applique ",
@@ -306,6 +308,13 @@ _LIVE_VERIFIED_SOURCES = {
 }
 for _name, _source in SOURCES.items():
     _source["evidence"] = "live_verified" if _name in _LIVE_VERIFIED_SOURCES else "documented"
+
+# A source read from several CLI nodes (facts/node_reads.py): 'commands' are read one by
+# one (each cached per run like any command) and joined by combine_flat_replies; 'command'
+# is their joined text, the source's name in results, evidence and coverage.
+for _source in SOURCES.values():
+    if "commands" in _source:
+        _source["command"] = "; ".join(_source["commands"])
 
 
 # Scoped sources: one instance read instead of a device-wide table, where the address
@@ -399,6 +408,25 @@ def evidence_for(kind, child_kind, identity=None):
 # also when the family is empty. It is the flat counterpart of a table's count
 # footer: without it a reply may be cut short, so it cannot confirm absence.
 _FLAT_TERMINATOR = re.compile(r"#-{10,}")
+
+
+def combine_flat_replies(replies):
+    """One flat reply from the replies of several node reads (a source with 'commands').
+
+    Every part must be complete on its own: each part's terminal delimiter is dropped and
+    a single one is appended only when every part had one, so a truncated part leaves the
+    combined reply without a delimiter and _config_identities refuses it as before."""
+    lines, complete = [], True
+    for reply in replies:
+        part = [line for line in str(reply or "").splitlines() if line.strip()]
+        if part and _FLAT_TERMINATOR.fullmatch(part[-1].strip()):
+            part = part[:-1]
+        else:
+            complete = False
+        lines.extend(part)
+    if complete:
+        lines.append("#" + "-" * 79)
+    return "\n".join(lines)
 
 
 def _config_identities(output, prefix, child_kind, family_prefix=None):

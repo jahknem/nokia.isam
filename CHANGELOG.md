@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### One registry of family reads (facts and topology discovery)
+
+- `facts/node_reads.py` writes each family's device reads down once (node commands,
+  whole reads, `read_nodes` with fallback). The `isam_equipment`, `ethernet_onts`,
+  `equipment_onts` facts, the `interface_status` and `ont_serials` subsets and topology
+  discovery resolve their commands there, so an improvement to a family's read reaches
+  discovery as well.
+- Discovery reads only the equipment nodes it needs instead of
+  `info configure equipment flat` (every ONT's configuration included): cards from the
+  slot node, shelves from the shelf node, appliques from the applique node, racks from
+  the rack **and** shelf nodes (racks without a line of their own come from shelf
+  identities). Each part must be complete (terminal delimiter) or nothing is confirmed
+  absent. Read-only: ISAM-HOST-01 rack/shelf/applique discovery 79.8 s to 9.4 s, lab 11.0 s
+  to 9.8 s, identical results.
+- Tests fail when discovery or the refresh family reads spell out a registry command.
+
+## Unreleased
+
 ### isam_equipment: fan tray mode
 
 - New settings block `fan_tray.fanmode` (`auto`, `eco`, `protect`, `classic`) for

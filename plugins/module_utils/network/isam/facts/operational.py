@@ -6,6 +6,7 @@ import re
 
 from ansible.module_utils.common.text.converters import to_text
 
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.node_reads import whole_command
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.isam_equipment.operational import (
     EquipmentOperationalParser,
 )
@@ -79,7 +80,7 @@ class Ont_serialsFacts(_OperationalFacts):
     index, so a missing command can never be mistaken for "no serials in use".
     """
 
-    command = "show equipment ont interface"
+    command = whole_command("ont_serials")
     key = "ont_serials"
 
     def parse(self, output):
@@ -102,7 +103,7 @@ class Pon_statusFacts(_OperationalFacts):
 
 
 class Interface_statusFacts(_OperationalFacts):
-    command = "show interface port"
+    command = whole_command("interface_status")
     key = "interface_status"
 
     def parse(self, output):

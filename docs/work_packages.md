@@ -135,7 +135,7 @@ parsed from the parent's reply instead of a second device read (e.g. `pon_global
 `pon_interfaces`, `system` + `system_security`). Requires the child's completeness
 rule (terminator per reply) to hold for the shared reply.
 
-### One registry of family reads for facts and topology discovery (planned)
+### One registry of family reads for facts and topology discovery (implemented)
 
 Today the same device reads are written down several times: in each facts class
 (`get_config`), in `topology/family_reads.FAMILY_READS` and in `topology/discovery`
@@ -145,7 +145,10 @@ reads of `isam_equipment`) does not reach the others: discovery still reads
 `info configure equipment flat` for racks, shelves, cards and appliques (72.5 s on
 ISAM-HOST-01), though cards need only the `slot` node (0.55 s).
 
-Plan:
+Implemented in `facts/node_reads.py` (NODE_READS, WHOLE_READS, `read_nodes`): discovery
+now reads the equipment nodes (ISAM-HOST-01 rack/shelf/applique discovery 79.8 s to 9.4 s,
+identical results) and the `ethernet_onts`, `equipment_onts`, `ont_serials` and
+`interface_status` reads of the facts. Plan, as built:
 
 1. Each facts class exports its reads as data: its node commands (node -> command) and
    its whole reader (callable). A small shared helper reads a set of nodes with the
@@ -162,7 +165,11 @@ Plan:
    unsupported, absent) per reply, and still caches one reply per command per run.
 3. A test fails when a discovery source or `FAMILY_READS` entry carries a raw
    `info configure` string for a family that has a registry entry, so reads cannot drift
-   apart again.
+   apart again (`test_node_reads.py`; also any registry command spelled out as a literal).
+
+Open: card discovery refuses the whole slot node on MSANs with an alarm control unit slot
+(`acu:1/1`, ISAM-HOST-01, FX-8), "not a valid card identity" -- before and after the
+registry. Needs an `acu` card identity or an explicit skip with evidence.
 
 ## Explicit Limitations
 
