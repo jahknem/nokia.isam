@@ -313,9 +313,15 @@ def test_slot_line_reads_count_against_the_budget_and_stop_at_it():
     _scoped, rules, probed = source_reads.plan_round(triples, {}, "probed", rule_for)
     # 40 slot reads + 40 probes > 64: the reads are counted, so not every relation is probed.
     assert rule_for.slot_reads == 40 and len(rules) == 40 and len(probed) == 24
+    extra = "1/1/5/2/1/1"
+    device.replies[source_reads.SLOT_LINE_COMMAND % extra] = (
+        "configure equipment ont slot %s planned-card-type ethernet plndnumdataports 1\n#----" % extra)
+    capped = source_reads.rule_reader({}, lambda: device, "probed", {})
+    assert capped("ont_slot", extra, "uni") == [extra + "/1"]  # readable: a rule below the cap
     capped = source_reads.rule_reader({}, lambda: device, "probed", {})
     capped.slot_reads = source_reads.PROBE_BUDGET
-    assert capped("ont_slot", "1/1/5/2/1/1", "uni") is None
+    sent = len(device.sent)
+    assert capped("ont_slot", extra, "uni") is None and len(device.sent) == sent  # at the cap: no read, no rule
 
 
 def test_default_statistics_are_unchanged_and_probing_adds_its_own(monkeypatch):
