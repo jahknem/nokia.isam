@@ -28,6 +28,11 @@ __metaclass__ = type
 
 import re
 
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.node_reads import (
+    detail_command,
+    node_command,
+    whole_command,
+)
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.targeted import TARGETED_GATHER, absence_policy
 
 # Measured read-only 2026-11-27: lab ISAM-LAB-01 (NDLT-F card lt:1/1/3, 48 lines) and
@@ -61,6 +66,36 @@ FAMILY_READS = {
         "prefix": "configure interface port", "min_ids": 40},
 }
 
+# The ONT families. Measured read-only on ISAM-HOST-01 (FX-8, 1281 ONTs, 1280 UNIs) 2026-11-29:
+# each 'flat detail' family read names every instance (1281 of 1281 ONTs, 1280 of 1280
+# UNIs, none extra) and ends with the terminator. A targeted read costs about 0.28 s per
+# id through the connection (card refresh, 5961 ids). min_ids is the break-even on
+# ISAM-HOST-01 times 1.25: smaller MSANs have smaller family reads, so the family read only
+# gets cheaper there; on a larger MSAN than ISAM-HOST-01 the threshold may be too low.
+# Not here: qos interface (> 600 s, 5.2 MB) and pppoel2 statistics (251 s): targeted wins.
+# Families of the read registry (facts/node_reads.py) take their command from it.
+_ONT_FAMILIES = (
+    # (resource, section, flat read, seconds on ISAM-HOST-01)
+    ("ani_onts", "config", "info configure ani ont tca-thresh flat", 7.3),
+    ("ntp_onts", "config", "info configure ntp ont flat", 7.8),
+    ("uni_onts", "config", "info configure uni ont tc-layer flat", 8.1),
+    ("l2uni_onts", "performance_monitor", "info configure l2uni ont performance-monitor flat", 13.7),
+    ("l2uni_onts", "tc_layer_threshold", "info configure l2uni ont tc-layer-threshold flat", 8.2),
+    ("xdsl_onts", "config", "info configure xdsl ont interface flat", 8.9),
+    ("ethernet_onts", "config", whole_command("ethernet_onts"), 33.7),
+    ("equipment_onts", "interfaces", node_command("equipment_onts", "interface"), 68.6),
+    ("equipment_onts", "slots", node_command("equipment_onts", "slot"), 9.8),
+    ("equipment_onts", "loops", node_command("equipment_onts", "loop"), 7.4),
+    ("equipment_onts", "pm_collects", node_command("equipment_onts", "pm-collect"), 7.2),
+)
+TARGETED_SECONDS = 0.28
+for _resource, _section, _flat, _seconds in _ONT_FAMILIES:
+    FAMILY_READS[(_resource, _section)] = {
+        "command": detail_command(_flat),
+        "prefix": _flat[len("info "):-len(" flat")],
+        "min_ids": int(_seconds / TARGETED_SECONDS * 1.25) + 1,
+    }
+
 # The device closes every flat reply with this delimiter, also an empty one
 # (topology/discovery.py, _FLAT_TERMINATOR): without it the reply may be cut short.
 _TERMINATOR = re.compile(r"#-{10,}")
@@ -80,8 +115,25 @@ def family_read_for(resource, section, ids):
     return entry if len(ids) >= int(entry["min_ids"]) else None  # type: ignore[call-overload]
 
 
+# Asynchronous alarm messages the device prints into a reply (ISAM-HOST-01, after the
+# terminator: '26/11/29 23:45:15 major alarm cleared for ont 1/1/7/15/14 (service
+# affecting) : Received optical signal too high').
+ALARM_MESSAGE = re.compile(
+    r"\d{2}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} (?:critical|major|minor|warning|indeterminate) alarm "
+    r"(?:occurred|cleared) for .*")
+
+
+def without_trailing_alarms(lines):
+    """``lines`` without the device's alarm messages at their end (only there: a message
+    inside a reply still makes it not understood where the caller checks every line)."""
+    lines = list(lines)
+    while lines and ALARM_MESSAGE.fullmatch(lines[-1].strip()):
+        lines.pop()
+    return lines
+
+
 def complete(reply):
-    lines = [line.strip() for line in str(reply or "").splitlines() if line.strip()]
+    lines = without_trailing_alarms(line.strip() for line in str(reply or "").splitlines() if line.strip())
     return bool(lines) and bool(_TERMINATOR.fullmatch(lines[-1]))
 
 

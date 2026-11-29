@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Refresh: family reads for the ONT families; alarm messages after a reply
+
+- A refresh reads `ani_onts`, `ntp_onts`, `uni_onts`, `l2uni_onts` (both sections),
+  `xdsl_onts`, `ethernet_onts` and `equipment_onts` (interfaces, slots, loops,
+  pm-collects) with one `flat detail` family read instead of one targeted read per
+  instance, from a measured number of instances on (`topology/family_reads.py`). On
+  ISAM-HOST-01 (1281 ONTs, read-only) each family read names every instance and takes 7–69 s,
+  against about 0.28 s per targeted read. A card with 149 ONTs needs 149 reads per
+  section; most of these sections now take one read. Thresholds are the ISAM-HOST-01
+  break-even times 1.25. `qos_interfaces` (> 600 s whole) and `pppoel2_statistics`
+  (251 s) stay targeted.
+- The device prints asynchronous alarm messages into replies (`… major alarm cleared for
+  ont …`). Such a message after the terminator no longer makes a flat reply incomplete
+  (family reads, discovery sources, scoped bridge-port reads); only the device's alarm
+  format is dropped, and a message inside a reply is still not understood. Before, one
+  alarm turned a whole family read into unverified instances read again one by one.
+- `facts/node_reads.detail_command`: the `flat detail` form of a registry read; the
+  registry guard accepts it.
+
 ### Probed enumeration: one whole source, all relations or none
 
 - A round probes the relations of one whole source only when all of them fit in the

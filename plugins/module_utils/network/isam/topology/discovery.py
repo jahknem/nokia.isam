@@ -30,6 +30,7 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.node
 
 from . import SCHEMA_VERSION, export_catalog
 from .graph import node_key
+from .family_reads import without_trailing_alarms
 from .identity import DEPTHS, UnknownIdentity, _vlan_suffix, decode, numeric, parent_of
 
 DISCOVERY_VERSION = 1
@@ -480,7 +481,7 @@ def combine_flat_replies(replies):
     part's terminal delimiter is dropped and a single one ends the combined reply."""
     lines = []
     for reply in replies:
-        part = [line for line in str(reply or "").splitlines() if line.strip()]
+        part = without_trailing_alarms(line for line in str(reply or "").splitlines() if line.strip())
         if not part or not _FLAT_TERMINATOR.fullmatch(part[-1].strip()):
             raise UnknownIdentity("Enumeration source part has no terminal delimiter; the reply may be truncated")
         lines.extend(part[:-1])
@@ -498,7 +499,8 @@ def _config_identities(output, prefix, child_kind, family_prefix=None):
     """
     if not isinstance(output, str) or not output.strip():
         raise UnknownIdentity("Enumeration source is blank; absence is not confirmed")
-    if not _FLAT_TERMINATOR.fullmatch(output.strip().splitlines()[-1].strip()):
+    output = "\n".join(without_trailing_alarms(line for line in output.splitlines() if line.strip()))
+    if not output or not _FLAT_TERMINATOR.fullmatch(output.splitlines()[-1].strip()):
         raise UnknownIdentity("Enumeration source has no terminal delimiter; the reply may be truncated")
     family_prefix = family_prefix or prefix
     identities = set()
@@ -679,7 +681,7 @@ def _bridge_config_children(output, kind, identity, child_kind, command):
     if not isinstance(output, str) or not output.strip():
         raise UnknownIdentity("Bridge port read is blank; absence is not confirmed")
     # The device echoes the command first, wrapped at the terminal width (live).
-    lines = [line.strip() for line in _strip_echo(command, output.splitlines()) if line.strip()]
+    lines = without_trailing_alarms(line.strip() for line in _strip_echo(command, output.splitlines()) if line.strip())
     if not lines:
         raise UnknownIdentity("Bridge port read has no reply after the echo")
     if not _FLAT_TERMINATOR.fullmatch(lines[-1]):

@@ -23,7 +23,8 @@ PAE = FAMILY_READS[("isam_system_security", "pae.ports")]
 
 
 def _case(resource, section):
-    return CASES.get(resource if section == "config" else "%s:%s" % (resource, section))
+    key = "%s:%s" % (resource, section)
+    return CASES.get(resource) if section == "config" and resource in CASES else CASES.get(key)
 
 
 def _identity(case, resource, section):
@@ -168,3 +169,47 @@ def test_a_requested_section_that_configures_nothing_under_the_root_is_a_gap(mon
     assert {"section": "system.config", "reason": "section_not_under_root"} in outcome["gaps"] or any(
         g.get("reason") == "section_not_under_root" for g in outcome["gaps"]), outcome["gaps"]
     assert not outcome["complete"]
+
+
+ALARM = "26/11/29 23:45:15 major alarm cleared for ont 1/1/7/15/14 (service affecting) : Received optical signal too high"
+
+
+def test_an_alarm_message_after_the_terminator_keeps_a_reply_complete():
+    reply = "configure ntp ont 1/1/1/1/1 no admin-state\n" + END + "\n" + ALARM + "\n"
+    assert complete(reply)
+    returned, absent, unverified = classify(reply, FAMILY_READS[("ntp_onts", "config")],
+                                            ["1/1/1/1/1", "1/1/1/1/2"], {"1/1/1/1/1"})
+    assert (returned, absent, unverified) == (["1/1/1/1/1"], ["1/1/1/1/2"], [])
+
+
+@pytest.mark.parametrize("tail", ["some other text", "26/11/29 23:45:15 major event cleared for ont 1/1/1/1/1",
+                                  ALARM + " ", ""])
+def test_only_the_device_alarm_format_is_dropped_after_the_terminator(tail):
+    reply = "configure ntp ont 1/1/1/1/1 no admin-state\n" + END + "\n" + tail
+    assert complete(reply) == (tail.strip() in ("", ALARM))
+
+
+def test_a_truncated_reply_with_an_alarm_is_still_incomplete():
+    assert not complete("configure ntp ont 1/1/1/1/1 no admin-state\n" + ALARM)
+
+
+def test_discovery_sources_accept_an_alarm_after_the_terminator_but_not_inside():
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.discovery import (
+        _config_identities)
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.identity import UnknownIdentity
+    line = "configure equipment ont slot 1/1/1/1/1/1 planned-card-type ethernet"
+    assert _config_identities(line + "\n" + END + "\n" + ALARM, "configure equipment ont slot ", "ont_slot",
+                              "configure equipment ont ") == ["1/1/1/1/1/1"]
+    with pytest.raises(UnknownIdentity):
+        _config_identities(line + "\n" + ALARM + "\n" + END, "configure equipment ont slot ", "ont_slot",
+                           "configure equipment ont ")
+
+
+@pytest.mark.parametrize("resource,section", [("ani_onts", "config"), ("ethernet_onts", "config"),
+                                              ("equipment_onts", "interfaces"), ("equipment_onts", "slots")])
+def test_the_ont_family_reads_are_flat_detail_and_chosen_only_above_their_threshold(resource, section):
+    entry = FAMILY_READS[(resource, section)]
+    assert entry["command"].endswith(" flat detail") and entry["min_ids"] > 1
+    ids = ["1/1/1/1/%d" % n for n in range(1, entry["min_ids"] + 1)]
+    assert family_read_for(resource, section, ids) is entry
+    assert family_read_for(resource, section, ids[:-1]) is None

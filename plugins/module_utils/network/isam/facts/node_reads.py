@@ -81,6 +81,14 @@ def whole_command(family):
     return WHOLE_READS[family]
 
 
+def detail_command(command):
+    """The 'flat detail' form of a registry read: every instance, also one with default
+    values only (topology/family_reads.py)."""
+    if not command.endswith(" flat"):
+        raise ValueError("not a flat read: %r" % command)
+    return command + " detail"
+
+
 # family -> the whole read narrowed to one instance by appending its identity.
 SCOPED_READS = {"ont_status": "ont_status"}
 
