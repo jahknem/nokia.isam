@@ -52,6 +52,9 @@ SECTION_NODES = {
         "external_link_assigns": "external-link-assign", "external_link_hosts": "external-link-host",
         "envbox": "envbox", "isam": "isam", "fan_tray": "fan-tray",
     },
+    "equipment_onts": {
+        "interfaces": "interface", "slots": "slot", "sw_ctrls": "sw-ctrl", "loops": "loop", "pm_collects": "pm-collect",
+    },
 }
 
 WHOLE_READS = {
@@ -124,6 +127,19 @@ def resolve_sections(family, requested):
     if not chosen:
         raise ValueError("the sections selection %s names no section" % list(requested))
     return [name for name in known if name in chosen]
+
+
+def check_sections_option(module, family):
+    """Fail the module when its ``sections`` option is invalid: only with state gathered (a
+    write state compares against the whole family) and only a valid selection."""
+    if not module.params.get("sections"):
+        return
+    if module.params.get("state") != "gathered":
+        module.fail_json(msg="sections is only valid with state=gathered: a write state compares against the whole resource")
+    try:
+        resolve_sections(family, module.params["sections"])
+    except ValueError as exc:
+        module.fail_json(msg=str(exc))
 
 
 def read_nodes(connection, family, sections=None):

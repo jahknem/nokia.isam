@@ -7,10 +7,12 @@ import re
 __metaclass__ = type
 
 from ansible_collections.ansible.netcommon.plugins.module_utils.network.common import utils
-from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.node_reads import whole_command
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.node_reads import read_nodes, whole_command
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.facts_base import (
     get_scoped_config,
     get_targeted_config,
+    only_sections,
+    selected_sections,
     unwrap_response,
     validate_config_safe,
 )
@@ -41,16 +43,28 @@ class Equipment_ontsFacts(object):
         self._module = module
         self.argument_spec = Equipment_ontsArgs.argument_spec
 
+    _INSTANCE_FORMATS = {
+        "interfaces": "info configure equipment ont interface %s flat detail",
+        "slots": "info configure equipment ont slot %s flat detail",
+        "sw_ctrls": "info configure equipment ont sw-ctrl %s flat",
+        "loops": "info configure equipment ont loop %s flat",
+        "pm_collects": "info configure equipment ont pm-collect %s flat",
+    }
+
+    def _sections(self):
+        """The sections asked for with the ``sections`` option, or None for the whole family."""
+        return selected_sections(self._module, "equipment_onts", self._INSTANCE_FORMATS)
+
     def get_config(self, connection):
+        sections = self._sections()
+        if sections is not None:
+            # Only the nodes of the selected sections (facts/node_reads.py); the whole read
+            # if a node read fails.
+            return read_nodes(connection, "equipment_onts", sections)
         if self._module.params.get("state") == "gathered":
             # Targeted gathering, software controls included.
-            return get_targeted_config(self._module, connection, "equipment_onts", whole_command("equipment_onts"), {
-                "interfaces": "info configure equipment ont interface %s flat detail",
-                "slots": "info configure equipment ont slot %s flat detail",
-                "sw_ctrls": "info configure equipment ont sw-ctrl %s flat",
-                "loops": "info configure equipment ont loop %s flat",
-                "pm_collects": "info configure equipment ont pm-collect %s flat",
-            })
+            return get_targeted_config(self._module, connection, "equipment_onts", whole_command("equipment_onts"),
+                                       self._INSTANCE_FORMATS)
         config = self._module.params.get("config") or {}
         commands = []
         for item in config.get("interfaces") or []:
@@ -80,7 +94,7 @@ class Equipment_ontsFacts(object):
             data = self.get_config(connection)
         data = unwrap_response(data)
 
-        objs = self._parse_config(data)
+        objs = only_sections(self._parse_config(data), self._sections())
         ansible_facts["ansible_network_resources"].pop("equipment_onts", None)
         params = utils.remove_empties(
             validate_config_safe(self.argument_spec, {"config": objs})

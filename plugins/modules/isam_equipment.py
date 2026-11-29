@@ -378,7 +378,7 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.argspec.is
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.config.isam_equipment.isam_equipment import (
     Isam_equipment,
 )
-from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.node_reads import resolve_sections
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.node_reads import check_sections_option
 
 
 def main():
@@ -394,13 +394,7 @@ def main():
         supports_check_mode=True,
     )
 
-    if module.params.get("sections"):
-        if module.params["state"] != "gathered":
-            module.fail_json(msg="sections is only valid with state=gathered: a write state compares against the whole resource")
-        try:
-            resolve_sections("isam_equipment", module.params["sections"])
-        except ValueError as exc:
-            module.fail_json(msg=str(exc))
+    check_sections_option(module, "isam_equipment")
 
     result = Isam_equipment(module).execute_module()
     module.exit_json(**result)

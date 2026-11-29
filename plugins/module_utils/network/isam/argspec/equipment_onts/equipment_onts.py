@@ -120,6 +120,7 @@ class Equipment_ontsArgs(object):  # pylint: disable=R0903
                 },
             },
         },
+        "sections": {"type": "list", "elements": "str"},
         "running_config": {"type": "str"},
         "state": {
             "type": "str",

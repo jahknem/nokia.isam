@@ -78,7 +78,8 @@ options:
             selected sections are read and only those sections are returned.
           - Available for the families that name their sections. C(isam_equipment) offers C(shelves),
             C(slots), C(appliques), C(protection_groups), C(diagnostics_sfp), C(protection_elements),
-            C(racks), C(external_link_assigns), C(external_link_hosts), C(envbox), C(isam) and C(fan_tray).
+            C(racks), C(external_link_assigns), C(external_link_hosts), C(envbox), C(isam) and C(fan_tray);
+            C(equipment_onts) offers C(interfaces), C(slots), C(sw_ctrls), C(loops) and C(pm_collects).
           - Not combined with O(reads[].ids) or O(reads[].section).
         type: list
         elements: str

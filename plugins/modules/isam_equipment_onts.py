@@ -416,6 +416,20 @@ options:
             description: Performance monitor collection (C(xg-pm-collect)); CLI default C(disable).
             type: str
             choices: [enable, disable]
+  sections:
+    description:
+      - With I(state) C(gathered), selects which sections to read, in the manner of C(gather_subset) of the
+        network facts modules. A name adds that section, C(all) adds every section, and a name with an
+        initial C(!) removes it; only exclusions start from C(all). Only the CLI nodes of the selected
+        sections are read, and only those sections are returned, every instance of each.
+      - The sections are C(interfaces), C(slots), C(sw_ctrls), C(loops) and C(pm_collects). On a production
+        FX-8 with 1281 ONTs (read-only) the whole family took 64.7 s, C(slots) alone 9.9 s and C(interfaces)
+        alone 44.4 s.
+      - Without it the whole family is read. It cannot be combined with I(config) naming instances, and it
+        is only valid with I(state) C(gathered), because a write state compares against the whole family.
+    type: list
+    elements: str
+    version_added: "1.2.0"
   running_config:
     description:
       - 'Device-native running configuration to parse.'
@@ -443,6 +457,11 @@ EXAMPLES = """
 - name: Gather equipment ONTs
   nokia.isam.isam_equipment_onts:
     state: gathered
+
+- name: Gather only the ONT slots (planned card types and port counts)
+  nokia.isam.isam_equipment_onts:
+    state: gathered
+    sections: [slots]
 
 - name: Render an ONT interface
   nokia.isam.isam_equipment_onts:
@@ -582,6 +601,7 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.argspec.eq
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.config.equipment_onts.equipment_onts import (
     Equipment_onts,
 )
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.node_reads import check_sections_option
 
 
 def main():
@@ -596,6 +616,8 @@ def main():
         ],
         supports_check_mode=True,
     )
+
+    check_sections_option(module, "equipment_onts")
 
     result = Equipment_onts(module).execute_module()
     module.exit_json(**result)

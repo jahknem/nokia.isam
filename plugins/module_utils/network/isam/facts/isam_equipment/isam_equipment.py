@@ -12,14 +12,13 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.common imp
 from ansible_collections.ansible.netcommon.plugins.module_utils.network.common import utils
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.facts_base import (
     get_targeted_config,
-    targeted_explicit,
+    only_sections,
+    selected_sections,
     unwrap_response,
 )
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.node_reads import (  # noqa: F401  (EQUIPMENT_NODES: public)
     EQUIPMENT_NODES,
-    SECTION_NODES,  # noqa: F401
     read_nodes,
-    resolve_sections,
     whole_command,
 )
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.argspec.isam_equipment.isam_equipment import (
@@ -84,14 +83,7 @@ class Isam_equipmentFacts(object):
 
     def _sections(self):
         """The sections asked for with the ``sections`` option, or None for the whole resource."""
-        params = getattr(self._module, "params", None) or {}
-        sections = params.get("sections")
-        if not sections:
-            return None
-        sections = resolve_sections("isam_equipment", sections)
-        if any(targeted_explicit(self._module, section) for section in self._INSTANCE_FORMATS):
-            raise ValueError("'sections' reads whole sections; it cannot be combined with config naming instances")
-        return sections
+        return selected_sections(self._module, "isam_equipment", self._INSTANCE_FORMATS)
 
     def get_config(self, connection):
         """The whole resource, only the ``sections`` asked for, or only the instances named in
@@ -142,10 +134,7 @@ class Isam_equipmentFacts(object):
             if "rssi_prof_id" in sfp:
                 sfp["rssi_prof_id"] = int(sfp["rssi_prof_id"])
 
-        sections = self._sections()
-        if sections is not None:
-            # A node read failing falls back to the whole read: keep what was asked for.
-            objs = dict((name, value) for name, value in objs.items() if name in sections)
+        objs = only_sections(objs, self._sections())
 
         ansible_facts["ansible_network_resources"].pop("isam_equipment", None)
         params = utils.remove_empties(

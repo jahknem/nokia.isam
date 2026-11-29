@@ -872,6 +872,30 @@ def _targeted_instance_checks(module, resource, instance_checks):
     return checks
 
 
+def selected_sections(module, family, instance_sections=()):
+    """The sections the module's ``sections`` option selects (node_reads.resolve_sections),
+    or None to read the whole family. Raises ValueError for an invalid selection, and for
+    ``sections`` combined with config naming instances of ``instance_sections`` (a targeted
+    read): one read is either whole sections or named instances."""
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.node_reads import resolve_sections
+
+    params = getattr(module, "params", None) or {}
+    if not params.get("sections"):
+        return None
+    sections = resolve_sections(family, params["sections"])
+    if any(targeted_explicit(module, section) for section in instance_sections):
+        raise ValueError("'sections' reads whole sections; it cannot be combined with config naming instances")
+    return sections
+
+
+def only_sections(objs, sections):
+    """The parsed sections of a family, reduced to ``sections`` (None: all). A failing node
+    read falls back to the whole read, which returns more than was asked for."""
+    if sections is None:
+        return objs
+    return dict((name, value) for name, value in objs.items() if name in sections)
+
+
 def get_targeted_config(module, connection, resource, fallback, formats, write_states=False, bare_sections=(),
                         silent_bare_sections=(), instance_checks=None, empty_absent_sections=()):
     """The whole resource, or only the instances named in config with state gathered.
