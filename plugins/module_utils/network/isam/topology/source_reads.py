@@ -25,8 +25,8 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.d
     combine_flat_replies,
     _validate_parent,
     enumerate_children,
-    parse_ont_serials,
     parse_ont_slots,
+    parse_ont_status,
     result,
     utc_now,
 )
@@ -91,7 +91,8 @@ CHILD_KINDS = ["rack", "shelf", "card", "applique", "ont", "ont_slot", "uni", "p
 
 def scoped_allowed(requests):
     """Whether the scoped sources are cheaper for this set of (kind, identity, child kind)
-    requests: up to SCOPED_MAX_PARENTS distinct UNI addresses (discovery.SCOPED_SOURCES)."""
+    requests: up to SCOPED_MAX_PARENTS distinct scoped parents, UNI and PON addresses
+    together (discovery.SCOPED_SOURCES)."""
     from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.discovery import (
         SCOPED_MAX_PARENTS, SCOPED_SOURCES,
     )
@@ -169,7 +170,7 @@ def enumerate_request(sources, connection, request, allow_broad_read):
                       read_scope=read_scope, error="enumeration_source_%s" % read_status)
     try:
         if (kind, child_kind) == ("pon", "ont"):
-            found = parse_ont_serials(response, identity)
+            found = parse_ont_status(response, identity, command, read_scope)
         elif (kind, child_kind) == ("ont", "ont_slot"):
             found = parse_ont_slots(response, identity)
         else:

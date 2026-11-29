@@ -8,15 +8,18 @@ from .isam_module import TestIsamModule, set_module_args
 PON = "1/1/5/1"
 ONT = PON + "/3"
 
+# One PON's rows of 'show equipment ont status pon <pon>' (synthetic, sanitized).
 ONT_TABLE = "\n".join([
-    "===================================================================================================================",
-    "interface table",
-    "===================================================================================================================",
-    "             |            |          |actual   |              |             |            |cfgfile1|cfgfile2|actual ",
-    "ont-idx      |eqpt-ver-num|sw-ver-act|num-slots|version-number|sernum       |yp-serial-no|ver-act |ver-act |us-rate",
-    "-------------+------------+----------+---------+--------------+-------------+------------+--------+--------+-------",
-    "%-13s G2110BV2D0   AN03110R   1         G2110BV2D0     XXXX:SANIT  unknown                        1.25g  " % ONT,
-    "interface count : 1",
+    "=" * 110,
+    "pon table",
+    "=" * 110,
+    "          |              |               |admin   |oper    |olt-rx-sig |ont-olt      |",
+    "pon       |ont           |sernum         |status  |status  |level(dbm) |distance(km) |desc1",
+    "----------+--------------+---------------+--------+--------+-----------+-------------+-----",
+    "%-10s %-14s XXXX:SANIT      up       down     invalid     invalid" % (PON, ONT),
+    "-" * 110,
+    "pon count : 1",
+    "=" * 110,
 ])
 
 
@@ -41,13 +44,15 @@ class TestTopologyDiscoveryModule(TestIsamModule):
                 return reply
         self.get_conn.return_value = Conn()
 
-    def test_populated_ont_enumeration_is_ok_and_device_scoped(self):
+    def test_populated_ont_enumeration_reads_only_the_pon(self):
+        # One PON's status rows: scoped, so no broad-read permission is needed.
         self._conn(reply=ONT_TABLE)
-        set_module_args(dict(kind="pon", identity=PON, child_kind="ont", allow_broad_read=True), ignore_provider=True)
+        set_module_args(dict(kind="pon", identity=PON, child_kind="ont"), ignore_provider=True)
         result = self.execute_module(changed=False)
         disc = result["discovery"]
         self.assertEqual(disc["status"], "ok")
-        self.assertEqual(disc["read_scope"], "device")
+        self.assertEqual(disc["read_scope"], "scoped")
+        self.assertEqual(disc["command"], "show equipment ont status pon " + PON)
         self.assertEqual(disc["children"], [ONT])
 
     def test_invalid_token_is_unsupported_not_empty(self):
@@ -59,11 +64,20 @@ class TestTopologyDiscoveryModule(TestIsamModule):
         self.assertEqual(disc["children"], [])
         self.assertIn("unsupported", disc["error"])
 
-    def test_absent_error_is_not_confirmed_absence(self):
+    def test_absent_error_from_a_device_wide_source_is_not_confirmed_absence(self):
         self._conn(reply="specified instance does not exist")
-        set_module_args(dict(kind="pon", identity=PON, child_kind="ont", allow_broad_read=True), ignore_provider=True)
+        set_module_args(dict(kind="card", identity="lt:1/1/5", child_kind="pon", allow_broad_read=True),
+                        ignore_provider=True)
         result = self.execute_module(changed=False)
         self.assertEqual(result["discovery"]["status"], "unsupported")
+
+    def test_a_pon_the_device_says_does_not_exist_has_no_onts(self):
+        # Scoped read of a missing PON: 'Error : The specified instance does not exist'
+        # (ISAM-HOST-01, 1/1/1/17). The device names the instance, so it has no ONTs.
+        self._conn(reply="Error : The specified instance does not exist")
+        set_module_args(dict(kind="pon", identity=PON, child_kind="ont"), ignore_provider=True)
+        disc = self.execute_module(changed=False)["discovery"]
+        self.assertEqual((disc["status"], disc["children"], disc["read_scope"]), ("ok", [], "scoped"))
 
     def test_transport_error_is_reported_as_error(self):
         self._conn(exc=RuntimeError("connection reset"))
@@ -75,7 +89,7 @@ class TestTopologyDiscoveryModule(TestIsamModule):
         self.assertEqual(disc["error"], "connection_error (RuntimeError)")
 
     def test_empty_table_confirms_absence(self):
-        self._conn(reply="\n".join(ONT_TABLE.splitlines()[:6] + ["interface count : 0"]))
+        self._conn(reply="\n".join(ONT_TABLE.splitlines()[:6] + ["-" * 110, "pon count : 0", "=" * 110]))
         set_module_args(dict(kind="pon", identity=PON, child_kind="ont", allow_broad_read=True), ignore_provider=True)
         result = self.execute_module(changed=False)
         disc = result["discovery"]
@@ -105,7 +119,7 @@ class TestTopologyDiscoveryModule(TestIsamModule):
         self.assertTrue(result["failed"])
 
     def test_broad_source_needs_explicit_permission_before_connection(self):
-        set_module_args(dict(kind="pon", identity=PON, child_kind="ont"), ignore_provider=True)
+        set_module_args(dict(kind="card", identity="lt:1/1/5", child_kind="pon"), ignore_provider=True)
         disc = self.execute_module(changed=False)["discovery"]
         self.assertEqual(disc["status"], "unsupported")
         self.assertEqual(disc["error"], "broad_enumeration_requires_allow_broad_read")

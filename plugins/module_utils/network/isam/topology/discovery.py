@@ -22,7 +22,11 @@ from datetime import datetime, timezone
 import math
 import re
 
-from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.node_reads import node_command, whole_command
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.node_reads import (
+    node_command,
+    scoped_command,
+    whole_command,
+)
 
 from . import SCHEMA_VERSION, export_catalog
 from .graph import node_key
@@ -33,9 +37,15 @@ DISCOVERY_VERSION = 1
 # relation -> (command template, read_scope).  read_scope is the true breadth of
 # the source read: "device" (whole MSAN) or "family" (whole resource family).
 # There is no "scoped" enumeration command for these relations on this platform.
+# PON -> ONT reads the ONT status table, not the 'show equipment ont interface' index: the
+# index omits configured ONTs without equipment data (ISAM-HOST-01, read-only 2026-11-29: 1279
+# rows for 1281 configured ONTs; the status table and the configuration both had 1281).
+# One PON's ONTs come from the scoped form (SCOPED_SOURCES, ~0.5 s per PON against 27 s
+# for the whole table on ISAM-HOST-01). ONT -> ONT slot reads only the 'equipment ont slot'
+# node (9.9 s) instead of the whole 'equipment ont' family (64.7 s, same slot lines).
 ENUMERATION = {
-    ("pon", "ont"): (whole_command("ont_serials"), "device"),
-    ("ont", "ont_slot"): (whole_command("equipment_onts"), "family"),
+    ("pon", "ont"): (whole_command("ont_status"), "device"),
+    ("ont", "ont_slot"): (node_command("equipment_onts", "slot"), "family"),
 }
 
 # Validation provenance for the ENUMERATION adapters (both live-verified on
@@ -105,42 +115,51 @@ def result(kind, identity, child_kind, status, children=(), command=None,
     }
 
 
-def parse_ont_serials(output, pon):
-    """Children of one PON from the device-wide ``show equipment ont interface``.
+def parse_ont_status(output, pon, command=None, read_scope="device"):
+    """Children of one PON from the ONT status table (``show equipment ont status pon``,
+    device-wide or narrowed to the PON).
 
-    The command is a compact configured-ONT index, not an operational-status
-    requirement: an admin-down or offline ONT is still a child.  Rows for other
-    PONs are filtered out (the source is device-wide); a row whose identity does
-    not parse as an ONT under some PON is a malformed source, not a child.
+    Every configured ONT has a row, also an admin-down or offline one, and one that never
+    came up. Rows for other PONs are filtered out. The footer count must match the parsed
+    rows, every row must name an ONT of the PON in its own pon column, or the source is
+    not understood (never an empty child list).
     """
     if not numeric(pon, DEPTHS["pon"]):
         raise UnknownIdentity("Expected a four-component PON identity")
     from ansible_collections.nokia.isam.plugins.module_utils.tables import parse_status_table
 
+    output = _despin(output)
     if not isinstance(output, str) or not any(
-            "ont-idx" in line and "|" in line for line in output.splitlines()):
-        raise UnknownIdentity("ONT enumeration has no recognized table header")
-    rows = parse_status_table(output)
-    counts = re.findall(r"(?m)^\s*interface count\s*:\s*(\d+)\s*$", output)
-    if len(counts) != 1 or int(counts[0]) != len(rows):
-        raise UnknownIdentity("ONT enumeration table count does not match parsed rows")
+            re.search(r"\bpon\s*\|\s*ont\b", line) for line in output.splitlines()):
+        raise UnknownIdentity("ONT status table has no recognized header")
+    counts = list(re.finditer(r"(?m)^\s*pon count\s*:\s*(\d+)\s*$", output))
+    if len(counts) != 1:
+        raise UnknownIdentity("ONT status table has no single count footer")
+    # Text after the footer is not the table: the device prints asynchronous alarm messages
+    # there ("... major alarm occurred for ont ...", ISAM-HOST-01 2026-11-29), and a raw
+    # transport may keep the prompt. A message inside the table still fails the row check.
+    rows = parse_status_table(output[:counts[0].end()])
+    if int(counts[0].group(1)) != len(rows):
+        raise UnknownIdentity("ONT status table count does not match parsed rows")
     children = []
     for row in rows:
-        identity = row.get("ont_idx")
-        if not identity:
-            raise UnknownIdentity("ONT index table row has no ont_idx")
+        identity = row.get("ont")
         try:
             decode("ont", identity)
         except UnknownIdentity:
-            raise UnknownIdentity("ONT index table row is not a valid ONT identity: %s" % identity)
+            raise UnknownIdentity("ONT status table row is not a valid ONT identity: %s" % identity)
+        if row.get("pon") != parent_of("ont", identity)[1]:
+            raise UnknownIdentity("ONT status table row names another PON than its ONT: %s" % identity)
         if parent_of("ont", identity) == ("pon", pon):
             children.append(identity)
+    if read_scope == "scoped" and len(children) != len(rows):
+        raise UnknownIdentity("Scoped ONT status table lists ONTs of another PON")
     return result("pon", pon, "ont", "ok", children,
-                  command=whole_command("ont_serials"), read_scope="device")
+                  command=command or whole_command("ont_status"), read_scope=read_scope)
 
 
 def parse_ont_slots(output, ont):
-    """Children of one ONT from the family-wide ``info configure equipment ont flat``.
+    """Children of one ONT from the family-wide ``info configure equipment ont slot flat``.
 
     Only slot lines under the requested ONT are kept; slots of other ONTs in the
     family-wide source are filtered out.  A non-slot line is ignored (the source
@@ -152,7 +171,7 @@ def parse_ont_slots(output, ont):
         output, "configure equipment ont slot ", "ont_slot", "configure equipment ont ")
                 if parent_of("ont_slot", identity) == ("ont", ont)}
     return result("ont", ont, "ont_slot", "ok", sorted(children),
-                  command=whole_command("equipment_onts"), read_scope="family")
+                  command=node_command("equipment_onts", "slot"), read_scope="family")
 
 
 # --- Source-driven enumeration -------------------------------------------------
@@ -329,9 +348,10 @@ for _source in SOURCES.values():
 # VLAN ports (one per 'vlan-id' entry). Absence follows the targeted-read contract of
 # a 'flat detail' single read: header only or "instance does not exist" is none; a
 # missing lower interface is a gap.
-# Up to this many UNI parents in one discovery call the scoped reads are used (about
-# 0.23 s each on the lab); beyond it the one device-wide stack read (7.5 s on the lab
-# with 1103 rows, more on larger MSANs) is cheaper. A bridge port's VLAN ports reuse
+# Up to this many scoped parents (UNIs and PONs together) in one discovery call the scoped
+# reads are used (about 0.23 s per UNI on the lab, 0.5 s per PON on ISAM-HOST-01); beyond it
+# the device-wide reads (the stack: 7.5 s on the lab with 1103 rows, 69 s on ISAM-HOST-01;
+# the ONT status table: 27 s on ISAM-HOST-01) are cheaper. A bridge port's VLAN ports reuse
 # its scoped reply (same command), so the cost is one read per UNI.
 SCOPED_MAX_PARENTS = 32
 
@@ -340,6 +360,11 @@ SCOPED_SOURCES = {  # type: dict
                              "kind": "bridge_config", "evidence": "live_verified"},
     ("bridge_port", "vlan_port"): {"command": "info configure bridge port %s flat detail", "read_scope": "scoped",
                                    "kind": "bridge_config", "evidence": "live_verified", "port_kinds": ("uni",)},
+    # One PON's rows of the ONT status table, with their own 'pon count' footer (read-only
+    # ISAM-HOST-01 2026-11-29: 0.45-0.62 s per PON; 1/1/6/13 listed the two ONTs the index
+    # omits). A PON alone names its parent, so the device-wide table is not needed.
+    ("pon", "ont"): {"command": scoped_command("ont_status", "%s"), "read_scope": "scoped",
+                     "kind": "ont_status_table", "evidence": "live_verified"},
 }
 
 
@@ -655,6 +680,8 @@ def enumerate_children(kind, identity, child_kind, output, scoped=True):
     if kind == "bridge_port" and isinstance(identity, str):
         identity = decode("bridge_port", identity)[1]
     source = adapter_for(kind, child_kind, identity if scoped else None)
+    if source.get("kind") == "ont_status_table" or (kind, child_kind) == ("pon", "ont"):
+        return parse_ont_status(output, identity, source["command"], source["read_scope"])
     if source["kind"] == "bridge_config":
         children = _bridge_config_children(output, kind, identity, child_kind, source["command"])
     elif source["kind"] == "table":
