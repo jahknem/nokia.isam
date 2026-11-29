@@ -167,10 +167,32 @@ def test_a_truncated_or_failing_part_never_confirms_absence():
     assert found["status"] == "unsupported" and found["children"] == []
 
 
-def test_combine_keeps_the_delimiter_only_when_every_part_has_it():
+def test_combine_needs_every_part_complete():
     assert combine_flat_replies(["a\n" + END, "b\n" + END]).splitlines() == ["a", "b", END]
-    assert combine_flat_replies(["a", "b\n" + END]).splitlines() == ["a", "b"]
     assert combine_flat_replies([END, END]).splitlines() == [END]
+    for parts in (["a", "b\n" + END], ["", END], ["a\n" + END, ""]):
+        with pytest.raises(UnknownIdentity):
+            combine_flat_replies(parts)
+
+
+# A complete but empty part with header delimiters (as the device prints them) must not
+# make up for a part that was cut short (review of #43).
+HEADER_PART = END + '\necho "Equipment Shelf"\n' + END + "\n" + END
+
+
+@pytest.mark.parametrize("rack_reply", ["", "configure equipment rack 1 description Row-A"])
+def test_a_header_in_another_part_never_completes_a_truncated_part(rack_reply):
+    rack, shelf = (node_reads.node_command("isam_equipment", node) for node in ("rack", "shelf"))
+    replies = dict(node_replies(FIXTURE), **{rack: rack_reply, shelf: HEADER_PART})
+    with pytest.raises(UnknownIdentity):
+        enumerate_request({}, lambda: Conn(replies), prepare("msan", "", "rack"), True)
+
+
+def test_a_complete_part_with_header_delimiters_still_counts():
+    rack, shelf = (node_reads.node_command("isam_equipment", node) for node in ("rack", "shelf"))
+    replies = dict(node_replies(FIXTURE), **{rack: HEADER_PART, shelf: HEADER_PART})
+    found = enumerate_request({}, lambda: Conn(replies), prepare("msan", "", "rack"), True)
+    assert found["status"] == "ok" and found["children"] == []
 
 
 def test_read_nodes_falls_back_to_the_whole_read():

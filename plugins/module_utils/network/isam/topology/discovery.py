@@ -413,19 +413,17 @@ _FLAT_TERMINATOR = re.compile(r"#-{10,}")
 def combine_flat_replies(replies):
     """One flat reply from the replies of several node reads (a source with 'commands').
 
-    Every part must be complete on its own: each part's terminal delimiter is dropped and
-    a single one is appended only when every part had one, so a truncated part leaves the
-    combined reply without a delimiter and _config_identities refuses it as before."""
-    lines, complete = [], True
+    Every part must be complete on its own (end with the terminal delimiter); otherwise
+    the source is refused here, before any line is used: a delimiter elsewhere in a
+    complete part (a header) must never stand in for a part that was cut short. Each
+    part's terminal delimiter is dropped and a single one ends the combined reply."""
+    lines = []
     for reply in replies:
         part = [line for line in str(reply or "").splitlines() if line.strip()]
-        if part and _FLAT_TERMINATOR.fullmatch(part[-1].strip()):
-            part = part[:-1]
-        else:
-            complete = False
-        lines.extend(part)
-    if complete:
-        lines.append("#" + "-" * 79)
+        if not part or not _FLAT_TERMINATOR.fullmatch(part[-1].strip()):
+            raise UnknownIdentity("Enumeration source part has no terminal delimiter; the reply may be truncated")
+        lines.extend(part[:-1])
+    lines.append("#" + "-" * 79)
     return "\n".join(lines)
 
 

@@ -1,12 +1,6 @@
 # Changelog
 
-## 1.1.0
-
-Faster `isam_equipment` reads and one new option (additive). Live on a test instance, read-only,
-ISAM-HOST-01 overview (8 families): read task 170.7 s (1.0.1, production) to 105.6 s, with
-identical data apart from the new `fan_tray` and volatile ONT optical levels. Also adds
-planned work for family boundaries and a shared read registry
-(`docs/work_packages.md`).
+## Unreleased
 
 ### One registry of family reads (facts and topology discovery)
 
@@ -23,8 +17,19 @@ planned work for family boundaries and a shared read registry
   absent. Read-only: ISAM-HOST-01 rack/shelf/applique discovery 79.8 s to 9.4 s, lab 11.0 s
   to 9.8 s, identical results.
 - Tests fail when discovery or the refresh family reads spell out a registry command.
+- Upgrade note: a discovery result recorded before this release names its source as
+  `info configure equipment flat`; attaching such a result to a graph now fails
+  (`ValueError`, the source no longer matches). Results already in a stored graph keep
+  counting until they expire (the whole read was valid evidence). Re-run discovery
+  instead of re-attaching old results.
 
-## Unreleased
+## 1.1.0
+
+Faster `isam_equipment` reads and one new option (additive). Live on a test instance, read-only,
+ISAM-HOST-01 overview (8 families): read task 170.7 s (1.0.1, production) to 105.6 s, with
+identical data apart from the new `fan_tray` and volatile ONT optical levels. Also adds
+planned work for family boundaries and a shared read registry
+(`docs/work_packages.md`).
 
 ### isam_equipment: fan tray mode
 
