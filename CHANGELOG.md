@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Probed enumeration: one whole source, all relations or none
+
+- A round probes the relations of one whole source only when all of them fit in the
+  budget. Otherwise the whole source is read once and serves every relation of it. Before,
+  a ISAM-HOST-01 card refresh probed 64 UNIs and then read `info configure ethernet ont flat`
+  for the rest anyway.
+
 ### Probed enumeration (opt-in): card ports and UNIs without the whole source
 
 - New option `enumeration` (`source` default, `auto`, `probed`) on `isam_refresh` and

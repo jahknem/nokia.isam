@@ -155,8 +155,8 @@ def plan_round(requests, sources, enumeration, rule_for):
     'auto' or 'probed', the relations to probe are the ones with a rule (``rule_for(kind,
     identity, child_kind)`` returns the expected children, or None) whose whole source is
     not already in ``sources``, smallest first, within PROBE_BUDGET reads less the scoped
-    reads. Every relation with a rule is in ``rules`` (for rule_drift); ``probed`` names
-    the ones to probe.
+    reads, all relations of one whole source or none of them. Every relation with a rule is
+    in ``rules`` (for rule_drift); ``probed`` names the ones to probe.
     """
     from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.discovery import (
         SCOPED_SOURCES,
@@ -174,19 +174,26 @@ def plan_round(requests, sources, enumeration, rule_for):
     scoped_reads = len({_key((k, i, "")) for k, i, c in triples if (k, c) in SCOPED_SOURCES}) if scoped else 0
     # The slot-line reads this round made to find its UNI rules are reads of the budget too.
     budget = PROBE_BUDGET - scoped_reads - (getattr(rule_for, "slot_reads", 0) - slot_reads_before)
-    candidates = []
+    # Relations are probed per whole source, all or none: if one relation of a source must
+    # read the whole source anyway, that read serves every relation of it, and probing the
+    # others is wasted (ISAM-HOST-01 card refresh: 64 UNIs probed, then 'ethernet ont flat' read
+    # for the rest). Whole sources go smallest total first.
+    groups = {}
     for triple in triples:
-        rule = rules.get(_key(triple))
+        key = _key(triple)
+        rule = rules.get(key)
         if not rule:
             continue
         whole = adapter_for(triple[0], triple[2])
-        if any(command in sources for command in whole.get("commands") or (whole["command"],)):
+        commands = tuple(whole.get("commands") or (whole["command"],))
+        if any(command in sources for command in commands):
             continue  # the whole source is already read this run: reuse it
-        candidates.append((len(rule), _key(triple)))
-    for cost, key in sorted(candidates):
-        if cost <= budget:
-            probed.add(key)
-            budget -= cost
+        groups.setdefault(commands, []).append((key, len(rule)))
+    for _total, _commands, members in sorted((sum(cost for _k, cost in members), commands, members)
+                                             for commands, members in groups.items()):
+        if _total <= budget:
+            probed.update(key for key, _cost in members)
+            budget -= _total
     return scoped, rules, probed
 
 
