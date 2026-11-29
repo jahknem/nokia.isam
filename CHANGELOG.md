@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
+
+Faster `isam_equipment` reads and one new option (additive). Live on a test instance, read-only,
+ISAM-HOST-01 overview (8 families): read task 170.7 s (1.0.1, production) to 105.6 s, with
+identical data apart from the new `fan_tray` and volatile ONT optical levels. Also adds
+planned work for family boundaries and a shared read registry
+(`docs/work_packages.md`).
 
 ### One registry of family reads (facts and topology discovery)
 
@@ -26,8 +32,8 @@
   `configure equipment fan-tray fanmode` (Equipment Configuration Commands 5.19). It was
   listed by the device but modelled by no family. The device has no `no` form and the
   reference documents no default, so `deleted` never sends it and `replaced`/`overridden`
-  leave it as it is when `config` has no `fanmode`; a given `fanmode` is sent. Read with the other equipment nodes (now
-  twelve). Read-only: ISAM-HOST-01 reports `classic`, the lab and ISAM-HOST-01 list nothing;
+  leave it as it is when `config` has no `fanmode`; a given `fanmode` is sent. Read with
+  the other equipment nodes (now twelve). Read-only: ISAM-HOST-01 reports `classic`, the lab and ISAM-HOST-01 list nothing;
   all other facts unchanged.
 
 ### Faster isam_equipment reads (overview refresh)
