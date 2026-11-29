@@ -77,7 +77,7 @@ def test_sections_are_resolved_like_gather_subset(requested, expected):
 
 
 @pytest.mark.parametrize("requested", [["nonsense"], ["!nonsense"], ["!all"], ["slots", "!slots"],
-                                       ["slot"], "slots", [1]])
+                                       ["!slots", "slots"], ["slot"], "slots", [1], 5, {"slots": 1}])
 def test_a_bad_selection_is_refused(requested):
     with pytest.raises(ValueError):
         node_reads.resolve_sections("isam_equipment", requested)
@@ -139,3 +139,18 @@ def test_the_module_accepts_sections_only_to_gather(monkeypatch):
     with pytest.raises(harness._ModuleDone) as done:
         module.main()
     assert "only valid with state=gathered" in done.value.result["msg"]
+
+
+def test_the_whole_read_failing_too_stays_an_error(monkeypatch):
+    slot = node_reads.node_command("isam_equipment", "slot")
+    whole = node_reads.whole_command("isam_equipment")
+    conn = device(**{slot: ConnectionError("invalid token"), whole: ConnectionError("invalid token")})
+    read = equipment_read(monkeypatch, conn, sections=["slots"])
+    assert read["status"] == "error" and "data" not in read
+
+
+def test_a_non_list_selection_is_a_refused_request_not_a_crash():
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.read import ReadRequestError
+    for bad in (5, "slots", {"slots": 1}):
+        with pytest.raises(ReadRequestError):
+            normalize({"resource": "isam_equipment", "sections": bad})

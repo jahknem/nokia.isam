@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Non-LT card refresh planning
+
+- Refresh planning no longer raises `NotEncodable` for NT, VLT or ACU cards on
+  sections that require a bare LT-card identity. Such sections are explicitly
+  listed as `identity_not_applicable`, not as absent. Equipment slot reads keep
+  the original card identity; missing discovery evidence still prevents a
+  complete refresh.
+
 ### Read only the sections you need (`isam_equipment`, `isam_read`)
 
 - New option `sections` on `isam_equipment` (with `state: gathered` only) and on an
@@ -14,8 +22,9 @@
   for 350 bytes); the whole resource takes about 8.3 s.
 - `isam_equipment` sections: `shelves`, `slots`, `appliques`, `protection_groups`,
   `diagnostics_sfp`, `protection_elements`, `racks`, `external_link_assigns`,
-  `external_link_hosts`, `envbox`, `isam`, `fan_tray`. An unknown name or an empty
-  selection is refused; `sections` cannot be combined with `config` naming instances or
+  `external_link_hosts`, `envbox`, `isam`, `fan_tray`. An unknown name or a selection
+  that names no section (`["slots", "!slots"]`) is refused, an empty list reads the whole
+  family; `sections` cannot be combined with `config` naming instances or
   with `ids`/`section` of an `isam_read` request, and a write state with `sections` fails
   (it compares against the whole resource). Without `sections` nothing changes.
 - A failing node still falls back to the whole read; the result then keeps only the

@@ -90,13 +90,15 @@ def resolve_sections(family, requested):
         raise ValueError("%s has no named sections" % family)
     if not requested:
         return None
-    if isinstance(requested, str) or not all(isinstance(item, str) for item in requested):
+    if not isinstance(requested, (list, tuple)) or not all(isinstance(item, str) for item in requested):
         raise ValueError("sections must be a list of names")
+    if "!all" in requested:
+        raise ValueError("!all would select nothing; name the sections to read instead")
     names = [item[1:] if item.startswith("!") else item for item in requested]
     unknown = sorted(set(name for name in names if name != "all" and name not in known))
-    if unknown or "!all" in requested:
+    if unknown:
         raise ValueError("unknown %s section(s): %s (known: all, %s; exclude with !name)"
-                         % (family, ", ".join(unknown or ["!all"]), ", ".join(known)))
+                         % (family, ", ".join(unknown), ", ".join(known)))
     chosen = set()
     positive = [item for item in requested if not item.startswith("!")]
     chosen = set(known) if (not positive or "all" in positive) else set(positive)
