@@ -103,8 +103,9 @@ probe. The probe gets its own reader:
   are not listed. `evaluate()` reports this as the gap `discovery_error`, and `coverage()`
   lists it under `failed`. It is never `ok` with fewer children: hardware the card type
   always has, missing, is an anomaly, not absence. A planned type that does not match the
-  installed board, or a planned slot with no board, answers `invalid token` for every
-  probe and so ends here too, which is fail closed.
+  installed board answers `invalid token` for every probe and so ends here too, which is
+  fail closed. A planned slot with no board is expected to behave the same way; this is
+  unverified until the equivalence run covers one.
 - Any probe error: `status: error` with that probe's error class.
 - Expected set empty, for example `plndnumdataports 0`: never a zero-probe `ok`. Use the
   whole source.
@@ -118,7 +119,9 @@ probe. The probe gets its own reader:
 - **ONT slot → UNI:** the slot line. In a refresh, the ont → ont_slot read
   (`info configure equipment ont slot flat`) is already in the per-run `sources` cache.
   The expander parses the line from there instead of keeping only the identity. In a
-  standalone call, the slot-line probe above is used (about 0.1 s).
+  standalone call, the slot-line probe above is used (about 0.1 s). A slot line that is
+  missing (`instance does not exist`), unreadable or without a data port count means no
+  rule: the whole source is used, never an `ok` without children.
 - Only planned types in `CARD_TYPES` and slot type `ethernet` with N ≥ 1 have a rule. NT,
   VLT, ACU and unplanned slots (`card_of` returns `None`), unknown types and every other
   slot type (POTS, VEIP, ...) use the whole source, as today.
@@ -127,16 +130,19 @@ probe. The probe gets its own reader:
 
 - **`result()`:** allow `read_scope: probed`. Add the optional field `unconfirmed`, and a
   field `bound: rule` on probed results so stored evidence says that the upper bound comes
-  from the rule. This is a schema change: `DISCOVERY_VERSION` 2. `_attach_one` accepts
-  versions 1 and 2. A consumer that only knows version 1 rejects probed results, so the
-  default stays `source` (below).
+  from the rule. Only probed results (and probed errors) carry `discovery_version: 2`;
+  every other result stays version 1, exactly as today, so `enumeration: source` output
+  is byte for byte unchanged (a test checks it). `_attach_one` accepts versions 1 and 2,
+  and its re-validation passes `unconfirmed` and `bound` through (round-trip test). A
+  consumer that only knows version 1 rejects probed results, which is why the default
+  stays `source`.
 - **`_attach_one`:** a third accepted adapter, the probed one (template and `read_scope`).
   `attach` has no context and cannot check the children against the rule. It checks shape
   only: the children are of the child kind and belong to the parent, as today. The rule
   is the producer's responsibility, and the record says so (`bound: rule`).
-- **`adapter_for`, `evidence_for`, `discovery_requests`:** take the context, so a request
-  reports `read_scope: probed` and evidence `rule_probed` where a rule applies. The
-  budget decision is made per round, as `scoped_allowed` does today.
+- **`adapter_for`, `evidence_for`, `discovery_requests`:** take the context and the
+  round's plan (below), so a request reports `read_scope: probed` and evidence
+  `rule_probed` exactly where the round will probe.
 - **`coverage()`:** passes `read_scope` and `bound` through for `ok` relations, so the
   certificate names rule-bounded relations.
 - **`allow_broad_read`:** probes are not broad and need no permission. Past the budget the
@@ -145,18 +151,42 @@ probe. The probe gets its own reader:
 - **Module RETURN docs:** `read_scope` gains `probed`, and `bound` and `unconfirmed` are
   documented.
 
-### Budget (one per round)
+### Budget (one per round, only when probing is on)
 
-- Never probe a relation whose whole source is already in `sources`. One
-  `show interface port` read serves every card port relation of the round, and one
-  `info configure ethernet ont flat` read serves every UNI relation.
-- Probes and scoped reads share one per-round budget, replacing `SCOPED_MAX_PARENTS`.
-  The break-even depends on the device: the port table costs 68 s on ISAM-HOST-01 (about
-  270 probes at 0.25 s), but may cost a few seconds on a small MSAN. Proposal: budget 64
-  per round. Optionally, later, derive it from the last measured time of the whole source
-  on the same device.
+- With `enumeration: source` (the default) nothing changes: the existing scoped reads keep
+  `SCOPED_MAX_PARENTS` (32 parents), and nothing is probed.
+- With `auto` or `probed`, one budget of 64 per round covers both kinds of single-instance
+  reads. It counts reads, not parents: one per probe, one per scoped parent (a UNI's
+  bridge-port read, a PON's status read).
+- A relation whose whole source is already in the round's `sources` cache is never
+  probed: one `show interface port` read serves every card port relation of the round,
+  and one `info configure ethernet ont flat` read serves every UNI relation.
+- Over budget, only the probed relations fall back to their whole source. The scoped
+  reads are decided as today. Probed relations go first, smallest first, until the budget
+  is used.
+- The plan of a round (which relations probe, which are scoped, which read the whole
+  source) is made once, by the caller that holds `sources` (`refresh_run`, or
+  `isam_topology_discovery` for its one batch). It is passed to `discovery_requests` and
+  to `prepare`, so the reported `read_scope` and evidence always match the read used. This
+  replaces the three separate `scoped_allowed` calls when probing is on.
+- A relation the probes left unconfirmed, in `auto` mode, falls back to its whole source in
+  the same round (one read), so `auto` gives a definite answer. In `probed` mode it stays
+  an `error` (`expected_child_missing`).
 - The per-probe time through the persistent connection is an estimate: about 0.23 s for
-  scoped reads on the lab. It must be measured before the default is chosen.
+  scoped reads on the lab. It is measured in the equivalence run.
+
+### Rule drift
+
+- When a round reads a whole source for a relation that has a rule (budget fallback, `auto`
+  fallback, or `enumeration: source`), the collection compares the children with the rule.
+  This covers card ports, as `population_mismatch` does today, and, new, UNIs against the
+  slot line.
+- A difference is reported in a new outcome field `rule_drift` (`isam_refresh`) and a field
+  of the same name on the discovery result (`isam_topology_discovery`): parent, child
+  kind, expected count, found count. These are counts and identities only.
+- Enforcement is manual. A drift on a probed type means the rule in `cards.py` (or the
+  slot rule) is wrong, and the fix is a code change that removes or corrects the rule.
+  the caller surfaces `rule_drift` from its periodic full reads.
 
 ## Trust boundary
 
@@ -175,9 +205,8 @@ To keep this visible:
 - Only live-verified card types and slot type `ethernet` are probed.
 - Every probed record carries `read_scope: probed` and `bound: rule`, and the coverage
   certificate names it.
-- After every whole-source read, the collection compares the children with the rule and
-  reports a difference as a `rule_drift` warning. A drift on a probed type means the rule
-  is wrong, and the type should not be probed until the rule is fixed.
+- After every whole-source read of a relation with a rule, the collection reports any
+  difference as `rule_drift` (see "Rule drift").
 
 ## Effect per relation (ISAM-HOST-01, estimates)
 
@@ -233,11 +262,15 @@ complete-source semantics.
   probes and scoped reads; fallback over budget; without `allow_broad_read`.
 - **Standalone module:** without a planned type, with a planned type, and with a slot-line
   probe.
-- **`rule_drift`:** reported after a whole-source read that disagrees with the rule.
+- **`rule_drift`:** reported after a whole-source read that disagrees with the rule, for
+  card ports and for UNIs; absent when they agree.
+- **Default unchanged:** with `enumeration: source`, the requests, the results (version 1)
+  and `SCOPED_MAX_PARENTS` are exactly today's.
+- **`auto` fallback:** an unconfirmed relation reads its whole source in the same round.
 
 ## Decisions (user, 2026-11-29)
 
 1. The rule is accepted as the upper bound for card ports and UNIs, within the limits above.
 2. The default is `source` until the caller accepts `DISCOVERY_VERSION` 2 and runs periodic
    drift checks. `probed` is opt-in.
-3. The budget is 64 per round, shared with the scoped reads.
+3. The budget is 64 reads per round, shared with the scoped reads, when probing is on.
