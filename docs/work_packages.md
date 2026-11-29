@@ -88,9 +88,9 @@ behaviour; it changes names and ownership so a family maps to the CLI nodes a us
 under `configure <node> <Tab>`.
 
 - **`isam_equipment` claims a parent node it does not own.** `configure equipment` has
-  16 children: `isam_equipment` models 12 of them (#40 adds `fan-tray`; shelf, slot,
+  16 children: `isam_equipment` models 11 of them (12 once #40 adds `fan-tray`): shelf, slot,
   applique, protection-group, protection-element, rack, diagnostics sfp,
-  external-link-assign, external-link-host, envbox, isam); `ont` is
+  external-link-assign, external-link-host, envbox, isam; `ont` is
   `isam_equipment_onts`, `replan` is `isam_equipment_replan`; `rssiprof` and `sfpe1t1`
   are modelled by none. Plan: rename to a name for what it holds (proposal
   `isam_equipment_hardware`) so every family under `configure equipment` is a sibling
@@ -100,9 +100,14 @@ under `configure <node> <Tab>`.
   details, read activity, stored observations (read under both names or migrate).
 - **One CLI node, two families:** `configure system security ssh` -- `isam_system`
   models `ssh enable`/`telnet enable`, `isam_system_security` models `ssh
-  server-profile`/`access`/`sftp-user`. No line is modelled twice, but the node has two
-  owners. Plan: move `security ssh/telnet enable` into `isam_system_security` with the
-  same deprecation path.
+  server-profile`/`access`/`sftp-user`. No SSH line is modelled twice, but the node has
+  two owners. Plan: move `security ssh/telnet enable` into `isam_system_security` with
+  the same deprecation path.
+- **One line, two families:** `configure system security welcome-banner` is modelled by
+  both `isam_system` (`rm_templates/system.py`) and `isam_system_security`. A change set
+  naming both families could write it twice or contradict itself. Plan: one owner
+  (`isam_system_security`, where the rest of `system security` lives), the other keeps a
+  deprecated read-only alias for one cycle.
 - **Rule for new families:** a family is named by the node(s) it owns; a parent node is
   not a family name when its children are families of their own. Settings that sit
   directly on a parent (`configure qos <attr>`) belong to a `<parent>_global` family
@@ -133,11 +138,12 @@ rule (terminator per reply) to hold for the shared reply.
 ### One registry of family reads for facts and topology discovery (planned)
 
 Today the same device reads are written down several times: in each facts class
-(`get_config`), in `targeted.TARGETED_GATHER`, in `topology/family_reads.FAMILY_READS`
-and in `topology/discovery` source descriptors. An improvement to one (such as the node
+(`get_config`), in `topology/family_reads.FAMILY_READS` and in `topology/discovery`
+source descriptors (`targeted.TARGETED_GATHER` only maps sections to identity fields,
+not commands). An improvement to one (such as the node
 reads of `isam_equipment`) does not reach the others: discovery still reads
 `info configure equipment flat` for racks, shelves, cards and appliques (72.5 s on
-ISAM-HOST-01), though each kind needs one node (`slot`: 0.55 s).
+ISAM-HOST-01), though cards need only the `slot` node (0.55 s).
 
 Plan:
 
@@ -146,8 +152,11 @@ Plan:
    collection's unsupported-node and fallback rules (generalising
    `isam_equipment.read_equipment_nodes` and `isam_qos_global._get_full_config`).
 2. Discovery source descriptors name `(family, node)` instead of a command string:
-   `card` -> `("isam_equipment", "slot")`, `rack` -> `rack`, `shelf` -> `shelf`,
-   `applique` -> `applique`, `uni` -> `("ethernet_onts", whole)`; port-table sources name
+   `card` -> `("isam_equipment", "slot")`, `shelf` -> `shelf`, `applique` ->
+   `applique`, `uni` -> `("ethernet_onts", whole)`. A source may name several nodes:
+   `rack` needs `rack` **and** `shelf`, because discovery also derives racks without a
+   configuration line of their own from the shelf identities (`discovery.py`,
+   implicit racks); each reply keeps its own completeness check. port-table sources name
    the operational subset (`interface_status`). `source_reads` resolves the command
    through the registry, keeps its own completeness and absence proof (terminator,
    unsupported, absent) per reply, and still caches one reply per command per run.
