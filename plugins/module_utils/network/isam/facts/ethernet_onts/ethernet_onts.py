@@ -16,6 +16,7 @@ import shlex
 from ansible_collections.ansible.netcommon.plugins.module_utils.network.common import (
     utils,
 )
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.node_reads import whole_command
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.facts_base import (
     get_targeted_config,
     unwrap_response,
@@ -49,7 +50,7 @@ class Ethernet_ontsFacts(object):
 
     def get_config(self, connection):
         """The whole resource, or only the ONTs named in config (targeted gathering)."""
-        return get_targeted_config(self._module, connection, "ethernet_onts", "info configure ethernet ont flat", {
+        return get_targeted_config(self._module, connection, "ethernet_onts", whole_command("ethernet_onts"), {
             "config": "info configure ethernet ont %s flat detail",
         }, write_states=True)
 

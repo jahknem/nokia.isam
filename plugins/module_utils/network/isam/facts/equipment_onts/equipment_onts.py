@@ -7,6 +7,7 @@ import re
 __metaclass__ = type
 
 from ansible_collections.ansible.netcommon.plugins.module_utils.network.common import utils
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.node_reads import whole_command
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.facts_base import (
     get_scoped_config,
     get_targeted_config,
@@ -43,7 +44,7 @@ class Equipment_ontsFacts(object):
     def get_config(self, connection):
         if self._module.params.get("state") == "gathered":
             # Targeted gathering, software controls included.
-            return get_targeted_config(self._module, connection, "equipment_onts", "info configure equipment ont flat", {
+            return get_targeted_config(self._module, connection, "equipment_onts", whole_command("equipment_onts"), {
                 "interfaces": "info configure equipment ont interface %s flat detail",
                 "slots": "info configure equipment ont slot %s flat detail",
                 "sw_ctrls": "info configure equipment ont sw-ctrl %s flat",
@@ -68,7 +69,7 @@ class Equipment_ontsFacts(object):
             self._module,
             connection,
             config,
-            "info configure equipment ont flat",
+            whole_command("equipment_onts"),
             commands,
         )
 
