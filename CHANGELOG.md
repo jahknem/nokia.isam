@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### `equipment_onts`: read only the sections you need
+
+- `isam_equipment_onts` has the `sections` option of `isam_equipment` (with
+  `state: gathered`), and `isam_read` accepts `sections` for `equipment_onts`: `interfaces`,
+  `slots`, `sw_ctrls`, `loops`, `pm_collects`. Only the CLI nodes of the selected sections
+  are read. On ISAM-HOST-01 (1281 ONTs, read-only) the whole family takes 64.7 s, `slots`
+  alone 9.9 s, `interfaces` alone 44.4 s. Without `sections` the family is still read with
+  the one whole command.
+- The facts side of `sections` is one shared helper (`facts_base.selected_sections`,
+  `only_sections`) and the module check one function (`node_reads.check_sections_option`),
+  so further node-read families only register their nodes.
+
 ### Topology: ONTs of a PON from the status table, ONT slots from their node
 
 - Fix: PON -> ONT discovery read `show equipment ont interface`, which lists only ONTs

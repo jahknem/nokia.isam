@@ -22,7 +22,7 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.read impor
 from . import targeted_harness as harness
 from .isam_module import set_module_args
 from .test_isam_read import run_read
-from .test_node_reads import FIXTURE, Conn, node_replies
+from .test_node_reads import END, FIXTURE, Conn, node_replies
 
 
 def device(**override):
@@ -154,3 +154,92 @@ def test_a_non_list_selection_is_a_refused_request_not_a_crash():
     for bad in (5, "slots", {"slots": 1}):
         with pytest.raises(ReadRequestError):
             normalize({"resource": "isam_equipment", "sections": bad})
+
+
+# --- equipment_onts: the same selection, its own nodes ------------------------------------
+
+from pathlib import Path  # noqa: E402
+
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.argspec.equipment_onts.equipment_onts import (  # noqa: E402
+    Equipment_ontsArgs,
+)
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.equipment_onts.equipment_onts import (  # noqa: E402
+    Equipment_ontsFacts,
+)
+
+ONT_FIXTURE = (Path(__file__).parents[4] / "fixtures/equipment_onts/r6.2.04m/output.txt").read_text()
+
+
+def ont_device(**override):
+    replies = {node_reads.whole_command("equipment_onts"): ONT_FIXTURE + "\n" + END}
+    for node, command in node_reads.NODE_READS["equipment_onts"].items():
+        prefix = "configure equipment ont %s " % node
+        replies[command] = "\n".join([line for line in ONT_FIXTURE.splitlines() if line.startswith(prefix)] + [END])
+    replies.update(override)
+    return Conn(replies)
+
+
+def ont_read(monkeypatch, conn, **read):
+    return run_read(monkeypatch, [dict({"resource": "equipment_onts"}, **read)], conn)["reads"][0]
+
+
+def test_the_equipment_onts_sections_are_its_config_options_and_nodes():
+    sections = node_reads.section_names("equipment_onts")
+    assert set(sections) == set(Equipment_ontsArgs.argument_spec["config"]["options"])
+    assert set(node_reads.SECTION_NODES["equipment_onts"].values()) <= set(node_reads.EQUIPMENT_ONT_NODES)
+    assert Equipment_ontsArgs.argument_spec["sections"] == {"type": "list", "elements": "str"}
+
+
+def test_ont_slots_alone_read_only_the_slot_node_and_equal_the_whole_read(monkeypatch):
+    conn = ont_device()
+    read = ont_read(monkeypatch, conn, sections=["slots"])
+    assert conn.sent == [node_reads.node_command("equipment_onts", "slot")]
+    whole = ont_read(monkeypatch, ont_device())
+    assert read["status"] == "ok" and list(read["data"]) == ["slots"]
+    assert read["data"]["slots"] == whole["data"]["slots"] and read["data"]["slots"]
+
+
+def test_every_ont_section_but_interfaces_skips_the_interface_node(monkeypatch):
+    conn = ont_device()
+    read = ont_read(monkeypatch, conn, sections=["!interfaces"])
+    assert node_reads.node_command("equipment_onts", "interface") not in conn.sent
+    assert "interfaces" not in read["data"] and "slots" in read["data"]
+
+
+def test_the_default_ont_read_is_still_the_one_whole_read(monkeypatch):
+    conn = ont_device()
+    ont_read(monkeypatch, conn)
+    assert conn.sent == [node_reads.whole_command("equipment_onts")]
+
+
+def test_a_failing_ont_node_falls_back_and_keeps_only_the_section(monkeypatch):
+    slot = node_reads.node_command("equipment_onts", "slot")
+    conn = ont_device(**{slot: ConnectionError("invalid token")})
+    read = ont_read(monkeypatch, conn, sections=["slots"])
+    assert conn.sent == [slot, node_reads.whole_command("equipment_onts")]
+    assert list(read["data"]) == ["slots"] and read["data"]["slots"]
+
+
+def test_ont_sections_cannot_be_mixed_with_named_instances():
+    module = type("M", (), {"params": {"state": "gathered", "sections": ["slots"],
+                                       "config": {"interfaces": [{"ont_idx": "1/1/1/1/1"}]}}})()
+    with pytest.raises(ValueError, match="cannot be combined"):
+        Equipment_ontsFacts(module).get_config(Conn({}))
+
+
+@pytest.mark.parametrize("name,family", [("isam_equipment", "isam_equipment"),
+                                         ("isam_equipment_onts", "equipment_onts")])
+def test_both_modules_refuse_sections_outside_gathered_and_bad_selections(monkeypatch, name, family):
+    module = importlib.import_module("ansible_collections.nokia.isam.plugins.modules." + name)
+
+    def fail_json(self, **result):
+        raise harness._ModuleDone(dict(result, failed=True))
+
+    monkeypatch.setattr(basic.AnsibleModule, "fail_json", fail_json)
+    first = node_reads.section_names(family)[0]
+    for args, message in (({"state": "deleted", "sections": [first]}, "only valid with state=gathered"),
+                          ({"state": "gathered", "sections": ["nonsense"]}, "unknown")):
+        set_module_args(args, True)
+        with pytest.raises(harness._ModuleDone) as done:
+            module.main()
+        assert message in done.value.result["msg"]
