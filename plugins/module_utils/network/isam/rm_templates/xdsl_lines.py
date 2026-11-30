@@ -10,7 +10,7 @@ Parser templates for the isam_xdsl_lines resource.
 
 import re
 
-from ansible_collections.ansible.netcommon.plugins.module_utils.network.common.rm_base.network_template import (
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.utils.network_template import (
     NetworkTemplate,
 )
 
