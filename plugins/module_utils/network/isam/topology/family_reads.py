@@ -73,6 +73,23 @@ FAMILY_READS = {
 # ISAM-HOST-01 times 1.25: smaller MSANs have smaller family reads, so the family read only
 # gets cheaper there; on a larger MSAN than ISAM-HOST-01 the threshold may be too low.
 # Not here: qos interface (> 600 s, 5.2 MB) and pppoel2 statistics (251 s): targeted wins.
+# Switches without attributes (targeted.ABSENCE_POLICY "silent": on, the targeted read prints
+# only the header; off, "instance does not exist"). The whole read lists every enabled
+# instance by its line and nothing for a disabled one, so a complete whole read proves both
+# states. Live writes, ISAM-LAB-01 2026-11-30 (vlan-port:1/1/5/10/1/1/1:10, restored):
+# the line appeared in 'flat' and 'flat detail' while on and disappeared when off. Whole
+# read on ISAM-HOST-01: 0.07 s (pppoel2) and 0.08 s (arp-relay) with nothing enabled, against
+# 577 targeted reads (~160 s each) for one card. 'lists_silent' allows the family read for
+# these sections only; every other section with an absence policy stays targeted.
+# pppoel2_statistics has no facts parser here (refresh_run._parsed): a port the whole read
+# names stays unverified and is read targeted; every port it does not name is absent.
+FAMILY_READS[("pppoel2_statistics", "config")] = {
+    "command": "info configure pppoel2 statistics flat detail",
+    "prefix": "configure pppoel2 statistics", "min_ids": 4, "lists_silent": True}
+FAMILY_READS[("isam_arp_relay", "config")] = {
+    "command": "info configure arp-relay statistics flat detail",
+    "prefix": "configure arp-relay statistics", "min_ids": 4, "lists_silent": True}
+
 # Families of the read registry (facts/node_reads.py) take their command from it.
 _ONT_FAMILIES = (
     # (resource, section, flat read, seconds on ISAM-HOST-01)
@@ -104,11 +121,15 @@ _TERMINATOR = re.compile(r"#-{10,}")
 def family_read_for(resource, section, ids):
     """The FAMILY_READS entry to use for this read, or None (read targeted).
 
-    Never for a section under ABSENCE_POLICY (its detail read cannot prove absence),
-    nor below the entry's minimum number of instances.
+    Never for a section under ABSENCE_POLICY (its detail read cannot prove absence), except a
+    "silent" section whose entry records, from a live write, that the whole read lists every
+    enabled instance (lists_silent); never below the entry's minimum number of instances.
     """
     entry = FAMILY_READS.get((resource, section))
-    if entry is None or absence_policy(resource, section) is not None:
+    if entry is None:
+        return None
+    policy = absence_policy(resource, section)
+    if policy is not None and not (policy == "silent" and entry.get("lists_silent")):
         return None
     if not isinstance(TARGETED_GATHER.get(resource, {}).get(section), str):
         return None
@@ -132,9 +153,44 @@ def without_trailing_alarms(lines):
     return lines
 
 
+# Progress spinner the device draws while it builds a long reply: its frames stay in front
+# of a line ('-\\|/ configure ...') once the terminal plugin removed the cursor moves.
+SPINNER = re.compile(r"^[-\\|/]+ +(?=\S)", re.M)
+
+
+def despin(reply):
+    """The reply without spinner residue at line starts (separator lines keep theirs)."""
+    return SPINNER.sub("", reply) if isinstance(reply, str) else reply
+
+
 def complete(reply):
     lines = without_trailing_alarms(line.strip() for line in str(reply or "").splitlines() if line.strip())
     return bool(lines) and bool(_TERMINATOR.fullmatch(lines[-1]))
+
+
+_ECHO_SPINNER = re.compile(r"[-\\|/]+\s*$")
+
+
+def understood(reply, entry):
+    """Whether every line of a family reply is the echo, a header or delimiter line, or a line
+    of the family (entry prefix): a mangled line must never let an instance pass as absent."""
+    command = entry["command"]
+    lines = [line.strip() for line in str(reply or "").splitlines() if line.strip()]
+    lines = without_trailing_alarms(lines)
+    joined = ""
+    while lines:  # the echoed command, possibly wrapped at the terminal width
+        # The device draws its spinner right after the echo, on the same line ('... flat-\\|/').
+        candidate = _ECHO_SPINNER.sub("", joined + lines[0]).strip()
+        if candidate and command.startswith(candidate):
+            joined = candidate
+            lines.pop(0)
+            if joined == command:
+                break
+        else:
+            break
+    prefix = entry["prefix"]
+    return all(line.startswith(("#", "echo ")) or line == prefix or line.startswith(prefix + " ")
+               for line in lines)
 
 
 def mentioned(reply, prefix, identity):
@@ -148,7 +204,8 @@ def classify(reply, entry, ids, parsed_ids):
 
     parsed_ids: the identities the family's parser returned from the reply.
     """
-    whole = complete(reply)
+    reply = despin(reply)
+    whole = complete(reply) and understood(reply, entry)
     returned, absent, unverified = [], [], []
     for identity in ids:
         if str(identity) in parsed_ids:
