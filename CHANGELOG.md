@@ -38,6 +38,17 @@
   all 615 discovery relations have the same children, results identical. `stats.source_reads`
   now counts the scoped reads (37 to 185).
 
+### Fix: deleted with named fields on trap managers and alarm entries
+
+- `isam_traps`: a manager (`managers`, `v6managers`) named with some of its fields lost
+  the whole manager (`no manager <address>`); now only the named fields are reset (`no
+  priority`, `no <shaping field>`, a named trap type switched off). The address alone, or
+  every field the manager has, still removes it (docs/development-style.md).
+- `isam_alarm`: naming a flag (`service_affecting`, `reporting`, `logging`) of an entry
+  reset its severity. The flags have no reset form (`no logging` sets false), so a named
+  flag is now left with a warning; `severity` is reset when named or when the index is
+  given alone, as before.
+
 ### Connection: shorter device information
 
 - The cliconf plugin's device information (asked once per connection, so once per job)
