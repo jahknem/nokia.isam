@@ -182,3 +182,21 @@ class TestIsamEthernetOntsModule(TestIsamModule):
 
         result = self.execute_module(changed=False)
         self.assertEqual(result["commands"], [])
+
+
+def test_admin_state_down_is_the_unprinted_default(monkeypatch):
+    """A UNI read without an admin-state line is down (lab 2026-11-30)."""
+    from .module_runner import run_module
+    down = "configure ethernet ont 1/1/1/1/1/1/1 auto-detect auto\n"
+    up = down + "configure ethernet ont 1/1/1/1/1/1/1 admin-state up\n"
+    request = {"state": "merged", "config": [{"uni_idx": "1/1/1/1/1/1/1", "admin_state": "down"}]}
+    assert run_module(monkeypatch, "isam_ethernet_onts", request, down)["commands"] == []
+    assert run_module(monkeypatch, "isam_ethernet_onts", request, up)["commands"] == [
+        "configure ethernet ont 1/1/1/1/1/1/1 admin-state down"]
+    # rendered stays as given
+    rendered = run_module(monkeypatch, "isam_ethernet_onts", dict(request, state="rendered"))
+    assert rendered["rendered"] == ["configure ethernet ont 1/1/1/1/1/1/1 admin-state down"]
+    # replaced to down: nothing for a UNI already down
+    replaced = run_module(monkeypatch, "isam_ethernet_onts", dict(request, state="replaced", config=[
+        {"uni_idx": "1/1/1/1/1/1/1", "auto_detect": "auto", "admin_state": "down"}]), down)
+    assert replaced["commands"] == []

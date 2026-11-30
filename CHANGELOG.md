@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.3.1
+
+### Fix: `isam_ethernet_onts` admin-state down is the unprinted default
+
+- The device prints a UNI's `admin-state` only when it is `up`; `down` is the default and
+  has no line (lab, ISAM-LAB-01: after `admin-state down` the flat read shows none).
+  `merged`/`replaced` with `admin_state: down` for a UNI already down sent the command on
+  every run, and the write verification reported it as not applied. Now `down` equals an
+  absent value in the comparison (`rendered` still renders it as given). Live on the lab
+  UNI: `down` once (`verified: true`), the same again sends nothing, restored.
+- the caller's assumption that `admin-state` must not share a command with other UNI
+  attributes does not hold for `configure ethernet ont` (the CLI guide states it for the
+  ONT interface command only, which `isam_equipment_onts` follows): a combined
+  `lpt-mode disabled admin-state down` was applied as a whole on the lab UNI.
+
 ## 1.3.0
 
 ### Write verification: is the configuration read back what was asked for?

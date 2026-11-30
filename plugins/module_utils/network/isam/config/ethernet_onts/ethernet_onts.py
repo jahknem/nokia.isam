@@ -101,8 +101,23 @@ class Ethernet_onts(IsamResourceModule):
             self._compare(want=keep, have=have)
 
     def _compare(self, want, have):
+        want, have = self._admin_state_default(want, have)
         self.compare(parsers=self.parsers, want=self._strip_subnode_defaults(want),
                      have=self._strip_subnode_defaults(have))
+
+    def _admin_state_default(self, want, have):
+        """admin-state down is the device default and is not printed: a UNI read without an
+        admin-state line is down (lab, ISAM-LAB-01 2026-11-30: after 'admin-state down'
+        'info configure ethernet ont <uni> flat' shows no admin-state line; after 'admin-state
+        up' it shows 'admin-state up'). Requesting down for such a UNI changes nothing; before,
+        the command was sent on every run and the write verification reported it as not
+        applied. A rendered request is rendered as given."""
+        if (self.state != "rendered" and want and want.get("admin_state") == "down" and have
+                and have.get("admin_state") in (None, "down")):
+            want = dict(want)
+            want.pop("admin_state")
+            have = dict((key, value) for key, value in have.items() if key != "admin_state")
+        return want, have
 
     @staticmethod
     def _strip_subnode_defaults(entry):
