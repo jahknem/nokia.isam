@@ -97,8 +97,26 @@ def scoped_allowed(requests, repeated=()):
 
     ``repeated``: (kind, child kind) pairs whose scoped reads the caller makes anyway later in
     the same run, with the same command, through a reply cache (refresh_run: the bridge-port
-    configuration reads). They cost nothing extra, so they do not count."""
-    return scoped_reads(requests, repeated) <= _scoped_limit()
+    configuration reads). They cost nothing extra, so they do not count -- for at most
+    REPEATED_MAX_PARENTS of them: a UNI without a bridge port costs its scoped read with no
+    configuration read to share it, so beyond that the usual limit applies to all."""
+    return scoped_reads(requests, free_repeated(requests, repeated)) <= _scoped_limit()
+
+
+def free_repeated(requests, repeated):
+    """``repeated``, or () when more than REPEATED_MAX_PARENTS of these requests' scoped reads
+    would count as free (see scoped_allowed)."""
+    if repeated and scoped_reads(requests) - scoped_reads(requests, repeated) > REPEATED_MAX_PARENTS:
+        return ()
+    return repeated
+
+
+# The scoped reads of a round that count as free because the run repeats them (scoped_allowed).
+# A UNI without a bridge port gets no bridges.port read, so its scoped read is extra (about
+# 0.17 s): at most this many keep the worst case near 44 s, against the device-wide stack the
+# scoped reads replace (69 s on ISAM-HOST-01, card refresh of 149 UNIs, every one with a bridge
+# port).
+REPEATED_MAX_PARENTS = 256
 
 
 def _scoped_limit():
@@ -185,7 +203,7 @@ def plan_round(requests, sources, enumeration, rule_for, repeated=()):
             rules[_key(triple)] = rule
     if enumeration == "source" or not rules:
         return scoped, rules, probed
-    used = scoped_reads(triples, repeated) if scoped else 0
+    used = scoped_reads(triples, free_repeated(triples, repeated)) if scoped else 0
     # The slot-line reads this round made to find its UNI rules are reads of the budget too.
     budget = PROBE_BUDGET - used - (getattr(rule_for, "slot_reads", 0) - slot_reads_before)
     # Relations are probed per whole source, all or none: if one relation of a source must

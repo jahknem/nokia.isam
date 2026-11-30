@@ -238,3 +238,16 @@ def test_run_reads_keeps_successful_read_replies_only():
     assert reads.get("show x", prompt="?") == "reply 6"
     assert calls.count("info configure vlan id 10 flat") == 1 and calls.count("info configure missing 1 flat") == 2
     assert reads.marker == "own"
+
+
+def test_repeated_scoped_reads_count_as_free_only_up_to_a_bound():
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology import source_reads
+
+    def requests(count):
+        return [("uni", "1/1/5/1/%d/1/1" % n, "bridge_port") for n in range(1, count + 1)]
+    repeated = {("uni", "bridge_port")}
+    bound = source_reads.REPEATED_MAX_PARENTS
+    assert source_reads.scoped_allowed(requests(bound), repeated)
+    # past the bound a UNI without a bridge port could cost more than the stack: usual limit
+    assert not source_reads.scoped_allowed(requests(bound + 1), repeated)
+    assert not source_reads.scoped_allowed(requests(source_reads._scoped_limit() + 1))
