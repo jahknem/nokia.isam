@@ -7,14 +7,15 @@ Faster reads and four fixes; no new options except the opt-out variable
 of waiting 0.1 s after every reply; `isam_refresh` shares replies within a run, takes a
 card's bridge and VLAN ports from the bridge-port reads it makes anyway instead of
 `show interface stack`, and reads the ONT slot node once; the per-connection device
-information needs two short reads instead of three. Fixes: changing the network VLAN of a
-VLAN on a bridge port (the device refused it); `deleted` with named fields on trap
-managers and alarm entries; the import with netcommon 8.2.0.
+information needs two short reads instead of three. Four fixes: changing the network VLAN
+of a VLAN on a bridge port (the device refused it); `deleted` with named fields on trap
+managers; on alarm entries; the import with netcommon 8.2.0.
 
 Live, read-only on ISAM-HOST-01 in the production EE (netcommon network_cli, libssh): card
-refresh `lt:1/1/3` 667 s (1.2.0) to about 425-445 s with identical results (objects,
-sections, gaps, discovery children); ONT refresh 9.2 s to 5.8 s; connection setup 2.4 s
-to 1.7 s.
+refresh `lt:1/1/3` 667 s (1.2.0) to 423 s with identical results (objects, sections,
+gaps, discovery children; a later run took 445 s under heavier device load, the unchanged
+QoS reads alone 23 s longer); ONT refresh 9.2 s to 5.8 s (the exact-prompt reads, below);
+connection setup 2.4 s to 1.7 s.
 
 ### Fix: another network VLAN for a VLAN on a bridge port
 
@@ -99,7 +100,9 @@ to 1.7 s.
   libssh): card refresh `lt:1/1/3` 667 s to 498 s with identical results (1530
   commands; per-instance reads 0.28 s to 0.18 s). Whole-family reads cannot replace
   the per-instance QoS reads: `info configure qos interface flat` alone takes 810 s
-  there.
+  there. ONT refresh (one ONT of `lt:1/1/3`, `enumeration: auto`), the same code with
+  `ansible_isam_exact_prompt_reads` false and true: 9.2 s to 5.8 s, same 40 sections and
+  4 gaps.
 
 ## 1.2.0
 
