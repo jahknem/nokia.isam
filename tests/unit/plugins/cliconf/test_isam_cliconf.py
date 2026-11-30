@@ -40,3 +40,103 @@ def test_edit_config_returns_request_and_response():
     resp = plugin.edit_config(candidate=["admin security ext-authenticator 1/1/1/1 clear-statistics"])
     assert resp["request"] == ["admin security ext-authenticator 1/1/1/1 clear-statistics"]
     assert resp["response"] == ["ok"]
+
+class _Connection(object):
+    """network_cli stand-in: options, the last prompt, and the options seen by a send."""
+
+    def __init__(self, prompt=b"operator>#", user="operator", stdout_re=None):
+        self.options = {"persistent_buffer_read_timeout": 0.1, "terminal_stdout_re": stdout_re,
+                        "remote_user": user}
+        self.prompt = prompt
+        self.seen = []
+
+    def get_option(self, name):
+        return self.options[name]
+
+    def set_option(self, name, value):
+        self.options[name] = value
+
+    def get_prompt(self):
+        return self.prompt
+
+
+def _reading(connection, fail=False):
+    plugin = object.__new__(Cliconf)
+    plugin._connection = connection
+
+    def send_command(command=None, **kwargs):
+        connection.seen.append((command, connection.options["persistent_buffer_read_timeout"],
+                                connection.options["terminal_stdout_re"]))
+        if fail:
+            raise RuntimeError("device error")
+        return "reply"
+
+    plugin.send_command = send_command
+    return plugin
+
+
+def _exact(seen):
+    import re
+    (command, timeout, stdout_re), = seen
+    assert timeout == 0.0
+    return re.compile(stdout_re[0]["pattern"].encode())
+
+
+def test_read_at_top_level_prompt_ends_at_the_exact_prompt_line():
+    connection = _Connection()
+    assert _reading(connection).get("info configure qos interface flat") == "reply"
+    pattern = _exact(connection.seen)
+    # the prompt line ends the reply, whatever the system name
+    assert pattern.search(b"configure qos interface x\r\nDS-SANITIZED-ISAM:operator>#")
+    assert pattern.search(b"info configure\r\noperator>#")
+    # never inside output: not at a line start, or another user's prompt-like text
+    assert not pattern.search(b'configure system description "operator>#"\r\n')
+    assert not pattern.search(b"x>#\r\nDS-SANITIZED-ISAM:other>#")
+    # paramiko searches the last 256 bytes: a window starting inside a line is no line start
+    assert not pattern.search(b"operator>#\" more output")
+    # line-break variants and trailing spaces after the prompt
+    assert pattern.search(b"x\nDS-SANITIZED-ISAM:operator>#   ")
+    assert pattern.search(b"x\r\n\rDS-SANITIZED-ISAM:operator>#")
+    # options restored for the next command
+    assert connection.options["persistent_buffer_read_timeout"] == 0.1
+    assert connection.options["terminal_stdout_re"] is None
+
+
+def test_exact_prompt_reported_by_the_previous_fast_read_is_accepted():
+    connection = _Connection(prompt=b"DS-SANITIZED-ISAM:operator>#")
+    _reading(connection).get("show equipment slot")
+    _exact(connection.seen)
+
+
+def test_connection_settings_are_kept_when_the_fast_path_does_not_apply():
+    cases = [
+        (_Connection(), "configure qos interface x no scheduler-node", {}),  # not a read
+        (_Connection(prompt=b"operator>configure>qos#"), "info configure qos flat", {}),  # context
+        (_Connection(prompt=b"label>#"), "info configure flat", {}),  # '>#' from output, not the user's
+        (_Connection(prompt=None), "info configure flat", {}),
+        (_Connection(stdout_re=[{"pattern": "x"}]), "info configure flat", {}),  # user pattern
+        (_Connection(), "info configure flat", {"prompt": "sure?", "answer": "y"}),
+    ]
+    for connection, command, extra in cases:
+        _reading(connection).get(command, **extra)
+        assert connection.seen == [(command, 0.1, connection.options["terminal_stdout_re"])], command
+
+
+def test_disabled_by_variable():
+    connection = _Connection()
+    plugin = _reading(connection)
+    plugin.get_option = lambda name: False
+    plugin.get("info configure flat")
+    assert connection.seen == [("info configure flat", 0.1, None)]
+
+
+def test_options_are_restored_when_the_read_fails():
+    connection = _Connection()
+    try:
+        _reading(connection, fail=True).get("info configure flat")
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("expected the device error")
+    assert connection.options["persistent_buffer_read_timeout"] == 0.1
+    assert connection.options["terminal_stdout_re"] is None
