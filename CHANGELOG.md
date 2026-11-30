@@ -25,8 +25,8 @@ to 1.7 s.
   (`no vlan-id N`) and joins again with all its attributes, static users included. Its
   VLAN port goes with it, and with that what is configured on it (interface, QoS,
   relays); the module warns about it. The PVID VLAN (before or after the request) is
-  refused with a message: set another PVID first. Same forwarder, or the default `vlan-scope l2fwder` that a read
-  omits: unchanged.
+  refused with a message: set another PVID first. Same forwarder, or the default
+  `vlan-scope l2fwder` that a read omits: unchanged.
 
 ### Fix: 1.2.0 failed to import with netcommon 8.2.0
 
