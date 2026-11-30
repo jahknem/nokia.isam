@@ -30,7 +30,7 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.node
 
 from . import SCHEMA_VERSION, export_catalog
 from .graph import node_key
-from .family_reads import without_trailing_alarms
+from .family_reads import SPINNER, despin, without_trailing_alarms
 from .identity import DEPTHS, UnknownIdentity, _vlan_suffix, decode, numeric, parent_of
 
 DISCOVERY_VERSION = 1
@@ -529,12 +529,12 @@ def _config_identities(output, prefix, child_kind, family_prefix=None):
 # Progress spinner the device draws while it builds a long reply: its frames are
 # overwritten with cursor-back sequences, which the terminal plugin removes, so the
 # characters stay in front of the row ('-\\|/ xdsl-line:1/1/2/1 ...').
-_SPINNER = re.compile(r"^[-\\|/]+ +(?=\S)", re.M)
+_SPINNER = SPINNER
 
 
 def _despin(output):
     """The reply without spinner residue at line starts (separator lines keep theirs)."""
-    return _SPINNER.sub("", output) if isinstance(output, str) else output
+    return despin(output)
 
 
 # Port names of the operational port table: '<type>:<address>', or one of the

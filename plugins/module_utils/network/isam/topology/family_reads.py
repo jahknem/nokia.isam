@@ -153,9 +153,39 @@ def without_trailing_alarms(lines):
     return lines
 
 
+# Progress spinner the device draws while it builds a long reply: its frames stay in front
+# of a line ('-\\|/ configure ...') once the terminal plugin removed the cursor moves.
+SPINNER = re.compile(r"^[-\\|/]+ +(?=\S)", re.M)
+
+
+def despin(reply):
+    """The reply without spinner residue at line starts (separator lines keep theirs)."""
+    return SPINNER.sub("", reply) if isinstance(reply, str) else reply
+
+
 def complete(reply):
     lines = without_trailing_alarms(line.strip() for line in str(reply or "").splitlines() if line.strip())
     return bool(lines) and bool(_TERMINATOR.fullmatch(lines[-1]))
+
+
+def understood(reply, entry):
+    """Whether every line of a family reply is the echo, a header or delimiter line, or a line
+    of the family (entry prefix): a mangled line must never let an instance pass as absent."""
+    command = entry["command"]
+    lines = [line.strip() for line in str(reply or "").splitlines() if line.strip()]
+    lines = without_trailing_alarms(lines)
+    joined = ""
+    while lines:  # the echoed command, possibly wrapped at the terminal width
+        candidate = (joined + lines[0]).strip()
+        if candidate and command.startswith(candidate):
+            joined += lines.pop(0)
+            if joined.strip() == command:
+                break
+        else:
+            break
+    prefix = entry["prefix"]
+    return all(line.startswith(("#", "echo ")) or line == prefix or line.startswith(prefix + " ")
+               for line in lines)
 
 
 def mentioned(reply, prefix, identity):
@@ -169,7 +199,8 @@ def classify(reply, entry, ids, parsed_ids):
 
     parsed_ids: the identities the family's parser returned from the reply.
     """
-    whole = complete(reply)
+    reply = despin(reply)
+    whole = complete(reply) and understood(reply, entry)
     returned, absent, unverified = [], [], []
     for identity in ids:
         if str(identity) in parsed_ids:

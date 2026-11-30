@@ -13,6 +13,10 @@
   (`isam_arp_relay`) or read targeted (`pppoel2_statistics`, no facts parser here).
 - `FAMILY_READS` entries may set `lists_silent` for a `silent` section with that live
   evidence; every other section with an absence policy stays targeted.
+- A family read proves absence only when every line is understood: spinner residue at a
+  line start is removed first (it hid the line from parser and prefix, so an enabled port
+  read as absent), and a reply with any other unrecognised line leaves every unnamed
+  instance unverified (read targeted).
 
 ### Fix: enabled PPPoE L2 statistics were read as absent
 
