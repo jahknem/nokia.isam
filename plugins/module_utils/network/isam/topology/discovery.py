@@ -23,6 +23,7 @@ import math
 import re
 
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.node_reads import (
+    detail_command,
     node_command,
     scoped_command,
     whole_command,
@@ -49,9 +50,15 @@ DISCOVERY_VERSIONS = (DISCOVERY_VERSION, PROBED_DISCOVERY_VERSION)
 # One PON's ONTs come from the scoped form (SCOPED_SOURCES, ~0.5 s per PON against 27 s
 # for the whole table on ISAM-HOST-01). ONT -> ONT slot reads only the 'equipment ont slot'
 # node (9.9 s) instead of the whole 'equipment ont' family (64.7 s, same slot lines).
+# The node in its 'flat detail' form (ONT_SLOT_SOURCE): the same cost (9.8 s against 9.7 s
+# on ISAM-HOST-01, read-only 2026-11-30), the same 1280 slots, and for every ONT the same
+# children and every slot the same probe-rule fields (planned card type, data ports); it
+# is the equipment_onts.slots family read (topology/family_reads.py), so a refresh reads
+# the node once for both (isam_refresh's run shares replies).
+ONT_SLOT_SOURCE = detail_command(node_command("equipment_onts", "slot"))
 ENUMERATION = {
     ("pon", "ont"): (whole_command("ont_status"), "device"),
-    ("ont", "ont_slot"): (node_command("equipment_onts", "slot"), "family"),
+    ("ont", "ont_slot"): (ONT_SLOT_SOURCE, "family"),
 }
 
 # Validation provenance for the ENUMERATION adapters (both live-verified on
@@ -184,7 +191,7 @@ def parse_ont_status(output, pon, command=None, read_scope="device"):
 
 
 def parse_ont_slots(output, ont):
-    """Children of one ONT from the family-wide ``info configure equipment ont slot flat``.
+    """Children of one ONT from the family-wide ONT_SLOT_SOURCE (``... ont slot flat detail``).
 
     Only slot lines under the requested ONT are kept; slots of other ONTs in the
     family-wide source are filtered out.  A non-slot line is ignored (the source
@@ -196,7 +203,7 @@ def parse_ont_slots(output, ont):
         output, "configure equipment ont slot ", "ont_slot", "configure equipment ont ")
                 if parent_of("ont_slot", identity) == ("ont", ont)}
     return result("ont", ont, "ont_slot", "ok", sorted(children),
-                  command=node_command("equipment_onts", "slot"), read_scope="family")
+                  command=ONT_SLOT_SOURCE, read_scope="family")
 
 
 # --- Source-driven enumeration -------------------------------------------------
