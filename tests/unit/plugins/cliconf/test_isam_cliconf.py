@@ -94,6 +94,10 @@ def test_read_at_top_level_prompt_ends_at_the_exact_prompt_line():
     assert not pattern.search(b"x>#\r\nDS-SANITIZED-ISAM:other>#")
     # paramiko searches the last 256 bytes: a window starting inside a line is no line start
     assert not pattern.search(b"operator>#\" more output")
+    # a read can leave the CLI in a context: its prompt ends the read too (1.2.1 waited for
+    # the top-level prompt until the command timeout after 'show pon interface')
+    assert pattern.search(b"show pon interface\r\nDS-SANITIZED-ISAM:operator>show>pon>interface# ")
+    assert not pattern.search(b"show pon interface\r\nDS-SANITIZED-ISAM:other>show>pon>interface# ")
     # line-break variants and trailing spaces after the prompt
     assert pattern.search(b"x\nDS-SANITIZED-ISAM:operator>#   ")
     assert pattern.search(b"x\r\n\rDS-SANITIZED-ISAM:operator>#")

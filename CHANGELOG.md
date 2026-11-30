@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.2
+
+### Fix: a read that leaves the CLI in a context waited until the command timeout
+
+- 1.2.1's exact-prompt reads ended only at the top-level prompt (`<system>:<user>>#`). A
+  read command that is incomplete makes ISAM enter that context and answer with its
+  prompt: `show pon interface` (the `pon_status` read) answers with
+  `<system>:<user>>show>pon>interface#`, so the read waited until the command timeout
+  (600 s in AWX) and failed. Found in the isolated AWX validation of 1.2.1 before any
+  rollout. Now any prompt of the login user at a line start ends the read; afterwards the
+  session is in a context and reads take the normal path, as before 1.2.1.
+- Live, read-only on ISAM-HOST-01 (production EE, 30 s command timeout): `show pon interface`
+  and three further reads; 1.2.1 failed the first, now all succeed with the same replies
+  as with `ansible_isam_exact_prompt_reads: false`.
+
 ## 1.2.1
 
 Faster reads and four fixes; no new options except the opt-out variable
