@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Faster session start: capabilities without device commands
+
+- netcommon asks the cliconf for the capabilities whenever a module opens its connection
+  (`get_resource_connection`). `get_capabilities` ran three show commands for `device_info`
+  (`show equipment slot | match exact:nt-a`, `show software-mngt version etsi detail`,
+  `show equipment slot nt-a detail`); nothing in the collection reads them. Now it answers
+  without the device: `network_os` and `network_os_platform`, or the full `device_info`
+  once `get_device_info()` has read it (that RPC is unchanged). Read-only on ISAM-LAB-01
+  (one targeted read, AWX): the capabilities call took 2.2–2.3 s (it opened the session and
+  ran the three commands); now it returns at once and the first read opens the session,
+  together 1.7 s instead of 2.5 s. The module task went from 8.0–9.4 s to 7.2–7.9 s.
+
 ## 1.2.0
 
 Faster refresh, topology reads and parsing, two additive options, and fixes found by
