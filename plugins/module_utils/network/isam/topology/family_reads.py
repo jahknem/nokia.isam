@@ -73,6 +73,23 @@ FAMILY_READS = {
 # ISAM-HOST-01 times 1.25: smaller MSANs have smaller family reads, so the family read only
 # gets cheaper there; on a larger MSAN than ISAM-HOST-01 the threshold may be too low.
 # Not here: qos interface (> 600 s, 5.2 MB) and pppoel2 statistics (251 s): targeted wins.
+# Switches without attributes (targeted.ABSENCE_POLICY "silent": on, the targeted read prints
+# only the header; off, "instance does not exist"). The whole read lists every enabled
+# instance by its line and nothing for a disabled one, so a complete whole read proves both
+# states. Live writes, ISAM-LAB-01 2026-11-30 (vlan-port:1/1/5/10/1/1/1:10, restored):
+# the line appeared in 'flat' and 'flat detail' while on and disappeared when off. Whole
+# read on ISAM-HOST-01: 0.07 s (pppoel2) and 0.08 s (arp-relay) with nothing enabled, against
+# 577 targeted reads (~160 s each) for one card. 'lists_silent' allows the family read for
+# these sections only; every other section with an absence policy stays targeted.
+# pppoel2_statistics has no facts parser here (refresh_run._parsed): a port the whole read
+# names stays unverified and is read targeted; every port it does not name is absent.
+FAMILY_READS[("pppoel2_statistics", "config")] = {
+    "command": "info configure pppoel2 statistics flat detail",
+    "prefix": "configure pppoel2 statistics", "min_ids": 4, "lists_silent": True}
+FAMILY_READS[("isam_arp_relay", "config")] = {
+    "command": "info configure arp-relay statistics flat detail",
+    "prefix": "configure arp-relay statistics", "min_ids": 4, "lists_silent": True}
+
 # Families of the read registry (facts/node_reads.py) take their command from it.
 _ONT_FAMILIES = (
     # (resource, section, flat read, seconds on ISAM-HOST-01)
@@ -104,11 +121,15 @@ _TERMINATOR = re.compile(r"#-{10,}")
 def family_read_for(resource, section, ids):
     """The FAMILY_READS entry to use for this read, or None (read targeted).
 
-    Never for a section under ABSENCE_POLICY (its detail read cannot prove absence),
-    nor below the entry's minimum number of instances.
+    Never for a section under ABSENCE_POLICY (its detail read cannot prove absence), except a
+    "silent" section whose entry records, from a live write, that the whole read lists every
+    enabled instance (lists_silent); never below the entry's minimum number of instances.
     """
     entry = FAMILY_READS.get((resource, section))
-    if entry is None or absence_policy(resource, section) is not None:
+    if entry is None:
+        return None
+    policy = absence_policy(resource, section)
+    if policy is not None and not (policy == "silent" and entry.get("lists_silent")):
         return None
     if not isinstance(TARGETED_GATHER.get(resource, {}).get(section), str):
         return None

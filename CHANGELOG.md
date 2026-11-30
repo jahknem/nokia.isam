@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Refresh: family reads for PPPoE L2 and ARP-relay statistics
+
+- `pppoel2_statistics` and `isam_arp_relay` (both `silent`: a targeted read of an enabled
+  VLAN port prints only the header) are read with one whole `flat detail` read in a
+  refresh from 4 instances on. Live writes on ISAM-LAB-01 (restored) showed that the
+  whole read lists every enabled port and nothing for a disabled one, so a complete whole
+  read proves both states. On ISAM-HOST-01 that read takes 0.07–0.08 s, against 577 targeted
+  reads (about 160 s) per section for one card. Ports the whole read names are present
+  (`isam_arp_relay`) or read targeted (`pppoel2_statistics`, no facts parser here).
+- `FAMILY_READS` entries may set `lists_silent` for a `silent` section with that live
+  evidence; every other section with an absence policy stays targeted.
+
 ### Fix: enabled PPPoE L2 statistics were read as absent
 
 - `pppoel2_statistics` is a switch without attributes. With statistics on, a targeted read
