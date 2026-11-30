@@ -26,6 +26,15 @@
   all 615 discovery relations have the same children, results identical. `stats.source_reads`
   now counts the scoped reads (37 to 185).
 
+### Refresh: ONT slots discovered from the slots family read
+
+- ONT -> ONT slot discovery reads the `equipment ont slot` node as `flat detail`, the
+  command of the `equipment_onts.slots` family read, so a refresh reads that node once
+  (9.7 s on ISAM-HOST-01). Read-only on ISAM-HOST-01 both forms cost the same and list the same
+  1280 slots, with the same children for every ONT and the same probe-rule fields
+  (planned card type, data ports) for every slot. Card refresh results identical; the
+  `command` of these discovery records is now the `flat detail` form.
+
 ### Reads: no fixed wait after each reply
 
 - network_cli waits `persistent_buffer_read_timeout` (default 0.1 s) after every

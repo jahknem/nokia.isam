@@ -74,7 +74,7 @@ def test_the_scan_attaches_as_the_scoped_source_and_counts_fourteen_reads():
     # 2 ONTs fit in 32 scoped reads, 3 do not: then the whole node is read for all of them.
     assert source_reads.scoped_allowed([("ont", "1/1/3/1/%d" % n, "ont_slot") for n in (1, 2)])
     assert not source_reads.scoped_allowed([("ont", "1/1/3/1/%d" % n, "ont_slot") for n in (1, 2, 3)])
-    assert discovery.adapter_for("ont", "ont_slot")["command"] == "info configure equipment ont slot flat"
+    assert discovery.adapter_for("ont", "ont_slot")["command"] == "info configure equipment ont slot flat detail"
 
 
 def test_uni_and_pon_scoped_decisions_are_unchanged():

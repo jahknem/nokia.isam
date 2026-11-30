@@ -82,7 +82,7 @@ def test_slot_enumeration_filters_family_wide_source_by_ont():
     item = parse_ont_slots(slot_config(SLOT, ONT + "/2", "1/1/5/2/1/1"), ONT)
     assert item["children"] == [SLOT, ONT + "/2"]
     assert item["read_scope"] == "family"
-    assert item["command"] == "info configure equipment ont slot flat"
+    assert item["command"] == "info configure equipment ont slot flat detail"
 
 
 def test_slot_enumeration_ignores_non_slot_nodes():

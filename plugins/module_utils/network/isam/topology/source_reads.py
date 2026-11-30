@@ -240,7 +240,7 @@ def rule_reader(sources, connection, enumeration, planned_types):
     ``sources``; with probing on, otherwise from a slot-line read (cached in ``sources``).
     A missing, unreadable or incomplete slot line is no rule.
     """
-    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.node_reads import node_command
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.discovery import ONT_SLOT_SOURCE
     from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.probes import (
         expected_card_ports,
         expected_unis,
@@ -256,7 +256,7 @@ def rule_reader(sources, connection, enumeration, planned_types):
             return expected_card_ports(identity, (planned_types or {}).get(identity), child_kind)
         if (kind, child_kind) != ("ont_slot", "uni"):
             return None
-        fields = slot_line_fields(text_of(node_command("equipment_onts", "slot")), identity)
+        fields = slot_line_fields(text_of(ONT_SLOT_SOURCE), identity)
         if fields is None and enumeration != "source":
             command = SLOT_LINE_COMMAND % identity
             if command not in sources:

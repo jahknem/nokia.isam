@@ -141,7 +141,7 @@ def _pon_with_unis(count, stack_rows=None):
                    flat("configure bridge port %s" % uni, "configure bridge port %s vlan-id 99" % uni)) for uni in unis)
     fixed = {
         "show equipment ont status pon %s" % pon: status_table(*onts),
-        "info configure equipment ont slot flat": slot_config(*("%s/1" % ont for ont in onts)),
+        "info configure equipment ont slot flat detail": slot_config(*("%s/1" % ont for ont in onts)),
         "info configure ethernet ont flat": flat(*("configure ethernet ont %s admin-state up" % uni for uni in unis)),
         "show interface stack": stack(stack_rows or []),
     }
@@ -251,3 +251,17 @@ def test_repeated_scoped_reads_count_as_free_only_up_to_a_bound():
     # past the bound a UNI without a bridge port could cost more than the stack: usual limit
     assert not source_reads.scoped_allowed(requests(bound + 1), repeated)
     assert not source_reads.scoped_allowed(requests(source_reads._scoped_limit() + 1))
+
+
+def test_the_ont_slot_node_is_read_once_for_discovery_and_the_slots_family_read(monkeypatch):
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.discovery import ONT_SLOT_SOURCE
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.family_reads import FAMILY_READS
+
+    entry = FAMILY_READS[("equipment_onts", "slots")]
+    assert entry["command"] == ONT_SLOT_SOURCE  # one command, so the run's reply serves both
+    pon, unis, answer, sent = _pon_with_unis(int(entry["min_ids"]) + 2)
+    result = run_module(monkeypatch, "isam_refresh", {"kind": "pon", "identity": pon, "allow_broad_read": True}, answer)
+    assert sent.count(ONT_SLOT_SOURCE) == 1
+    assert not [c for c in sent if c.startswith("info configure equipment ont slot ") and c != ONT_SLOT_SOURCE]
+    slots = [s for s in result["refresh"]["sections"] if (s["resource"], s["section"]) == ("equipment_onts", "slots")]
+    assert len(slots) == len(unis) and {s["status"] for s in slots} == {"present"}, slots[:2]
