@@ -44,7 +44,10 @@ def test_a_missing_ont_is_absent_part_by_part_with_read_commands_only(monkeypatc
     assert [g["reason"] for g in outcome["gaps"]] == ["card_type_unknown"]
     assert not outcome["complete"]
     assert all(c.startswith(("info configure ", "show ")) for c in sent), sent
-    assert outcome["stats"]["source_reads"] == 1
+    # One ONT: its slots are read slot by slot over the documented range (14 reads),
+    # instead of the whole 'equipment ont slot' node.
+    assert outcome["stats"]["source_reads"] == 14
+    assert all(c.startswith("info configure equipment ont slot %s/" % ONT) for c in sent if "ont slot" in c)
 
 
 def test_every_discovery_source_is_read_once_for_the_whole_card(monkeypatch):

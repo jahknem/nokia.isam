@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Topology: an ONT's slots read slot by slot
+
+- ONT -> ONT slot reads the ONT's slots one by one over the documented range
+  (`Gpon::OntSlotId` 1-14, CLI reference 6.14):
+  `info configure equipment ont slot <ont>/<n> flat detail`, about 0.07 s each on
+  ISAM-HOST-01. Before, it read the whole `equipment ont slot` node (9.9 s there) for a single
+  ONT. A slot is present by its own line; absent by `instance does not exist` or a complete
+  header-only reply; anything else makes the relation an error. Exhaustive over the
+  identity space, so absence is proven, not taken from a rule.
+- The scoped limit (32) now counts reads: 14 per ONT, one per UNI or PON address as
+  before, so the UNI and PON decisions are unchanged and more than two ONTs read the node.
+- Live, read-only on ISAM-HOST-01: scanned children equal the node's for 12 ONTs; an ONT
+  refresh takes 10.7 s (22.8 s before, with the UNI probe; 45 s with neither).
+
 ### Fix: enabled PPPoE L2 statistics were read as absent
 
 - `pppoel2_statistics` is a switch without attributes. With statistics on, a targeted read

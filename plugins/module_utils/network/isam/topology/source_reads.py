@@ -92,21 +92,33 @@ CHILD_KINDS = ["rack", "shelf", "card", "applique", "ont", "ont_slot", "uni", "p
 
 def scoped_allowed(requests):
     """Whether the scoped sources are cheaper for this set of (kind, identity, child kind)
-    requests: up to SCOPED_MAX_PARENTS distinct scoped parents, UNI and PON addresses
-    together (discovery.SCOPED_SOURCES)."""
-    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.discovery import (
-        SCOPED_MAX_PARENTS, SCOPED_SOURCES,
-    )
-    addresses = set()
+    requests: at most SCOPED_MAX_PARENTS scoped reads, one per distinct UNI or PON address
+    and a source's 'reads' per ONT (discovery.SCOPED_SOURCES)."""
+    return scoped_reads(requests) <= _scoped_limit()
+
+
+def _scoped_limit():
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.discovery import SCOPED_MAX_PARENTS
+    return SCOPED_MAX_PARENTS
+
+
+def scoped_reads(requests):
+    """The single-instance reads the scoped sources would cost for these requests."""
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.discovery import SCOPED_SOURCES
+
+    addresses = {}
     for kind, identity, child_kind in requests:
-        if (kind, child_kind) in SCOPED_SOURCES:
-            if kind == "bridge_port":
-                port_kind, address = decode("bridge_port", identity)[1] if isinstance(identity, str) else tuple(identity)
-                if port_kind != "uni":
-                    continue
-                identity = address
-            addresses.add(identity)
-    return len(addresses) <= SCOPED_MAX_PARENTS
+        source = SCOPED_SOURCES.get((kind, child_kind))
+        if source is None:
+            continue
+        if kind == "bridge_port":
+            port_kind, address = decode("bridge_port", identity)[1] if isinstance(identity, str) else tuple(identity)
+            if port_kind != "uni":
+                continue
+            identity = address
+        key = (kind if kind == "ont" else "address", identity)
+        addresses[key] = max(addresses.get(key, 0), int(source.get("reads", 1)))
+    return sum(addresses.values())
 
 
 # Single-instance reads one round may spend when probing is on (docs/probed-enumeration.md):
@@ -158,9 +170,6 @@ def plan_round(requests, sources, enumeration, rule_for):
     reads, all relations of one whole source or none of them. Every relation with a rule is
     in ``rules`` (for rule_drift); ``probed`` names the ones to probe.
     """
-    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.discovery import (
-        SCOPED_SOURCES,
-    )
     triples = [(r[0], r[1], r[2]) for r in requests]
     scoped = scoped_allowed(triples)
     rules, probed = {}, set()
@@ -171,9 +180,9 @@ def plan_round(requests, sources, enumeration, rule_for):
             rules[_key(triple)] = rule
     if enumeration == "source" or not rules:
         return scoped, rules, probed
-    scoped_reads = len({_key((k, i, "")) for k, i, c in triples if (k, c) in SCOPED_SOURCES}) if scoped else 0
+    used = scoped_reads(triples) if scoped else 0
     # The slot-line reads this round made to find its UNI rules are reads of the budget too.
-    budget = PROBE_BUDGET - scoped_reads - (getattr(rule_for, "slot_reads", 0) - slot_reads_before)
+    budget = PROBE_BUDGET - used - (getattr(rule_for, "slot_reads", 0) - slot_reads_before)
     # Relations are probed per whole source, all or none: if one relation of a source must
     # read the whole source anyway, that read serves every relation of it, and probing the
     # others is wasted (ISAM-HOST-01 card refresh: 64 UNIs probed, then 'ethernet ont flat' read
@@ -249,6 +258,62 @@ def _key(triple):
     return kind, identity if isinstance(identity, str) else tuple(identity), child_kind
 
 
+def enumerate_ont_slot_scan(sources, connection, kind, identity, child_kind, adapter):
+    """The record of one ONT's slots, read slot by slot over the documented range.
+
+    Not read_scoped: there "instance does not exist" means no children for the whole
+    parent; here it is the absence of one slot. Present: the slot's own line and the
+    terminator (trailing alarm messages dropped). Absent: the explicit error, or a complete
+    reply with the header only ('flat detail' prints every existing slot). Anything else
+    (a rejection, a transport error, an unrecognised reply) makes the relation an error.
+    """
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.facts_base import _strip_echo
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.discovery import (
+        ONT_SLOT_RANGE,
+        _FLAT_TERMINATOR,
+        _despin,
+    )
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.family_reads import (
+        without_trailing_alarms,
+    )
+
+    def failed(error):
+        return result(kind, identity, child_kind, "error", command=adapter["command"], read_scope="scoped",
+                      error=error)
+
+    present, stamps = [], []
+    for number in ONT_SLOT_RANGE:
+        slot = "%s/%d" % (identity, number)
+        command = "info configure equipment ont slot %s flat detail" % slot
+        if command not in sources:
+            try:
+                sources[command] = (connection().get(command), "ok", utc_now())
+            except Exception as exc:  # the device's answer may arrive as an exception text
+                sources[command] = exc
+        cached = sources[command]
+        text = str(cached) if isinstance(cached, Exception) else cached[0]
+        stamps.append(utc_now() if isinstance(cached, Exception) else cached[2])
+        if _is_instance_absent(text) and not _dependency_gap(text):
+            continue
+        if _is_unsupported_node(text):
+            return failed("enumeration_source_unsupported")
+        if isinstance(cached, Exception):
+            return failed("%s (%s)" % (error_class(cached), type(cached).__name__))
+        lines = without_trailing_alarms(line.strip() for line in _strip_echo(command, _despin(text).splitlines())
+                                        if line.strip())
+        prefix = "configure equipment ont slot %s" % slot
+        body = [line for line in lines if not line.startswith(("#", "echo "))]
+        if not lines or not _FLAT_TERMINATOR.fullmatch(lines[-1]):
+            return failed("source_not_understood")
+        if not body:
+            continue  # header only: 'flat detail' prints every existing slot, so none here
+        if any(line != prefix and not line.startswith(prefix + " ") for line in body):
+            return failed("source_not_understood")
+        present.append(slot)
+    return result(kind, identity, child_kind, "ok", present, command=adapter["command"],
+                  collected_at=min(stamps), read_scope="scoped")
+
+
 def enumerate_probed(sources, connection, kind, identity, child_kind, adapter):
     """The record of one probed relation: every expected child read on its own."""
     from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.probes import (
@@ -293,6 +358,8 @@ def enumerate_request(sources, connection, request, allow_broad_read):
     read, not the time it was parsed. Raises UnknownIdentity for a source not understood.
     """
     kind, identity, child_kind, adapter = request
+    if adapter.get("kind") == "ont_slot_scan":
+        return enumerate_ont_slot_scan(sources, connection, kind, identity, child_kind, adapter)
     if adapter.get("read_scope") == "probed":
         found = enumerate_probed(sources, connection, kind, identity, child_kind, adapter)
         whole = adapter.get("fallback")
