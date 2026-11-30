@@ -84,6 +84,7 @@ options:
       planned_type:
         description: As I(planned_type), for this request (overrides the top-level I(planned_type)).
         type: str
+        version_added: "1.2.0"
   planned_type:
     description:
       - For C(kind=card), the planned type of the card (for example C(fglt-b)). It is the rule input for
@@ -248,15 +249,18 @@ discovery:
     bound:
       description: C(rule) on a probed record, the upper bound of the children comes from the rule.
       type: str
+      version_added: "1.2.0"
     unconfirmed:
       description: On a failed probed record, the expected children no read confirmed.
       type: list
       elements: str
+      version_added: "1.2.0"
     rule_drift:
       description: >-
         When a whole-source read found another number of children than the rule expects
         (C(expected), C(found)). Only present when there is one.
       type: dict
+      version_added: "1.2.0"
 changed:
   description: Always false; this module only reads.
   returned: always

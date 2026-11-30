@@ -9,7 +9,8 @@ sections, `gather_subset` style) and `enumeration` (`isam_refresh`,
 opt in). Fixes: enabled PPPoE L2 statistics were read as absent; ONTs of a PON from the
 status table; ACU slot identity. Live, read-only on ISAM-HOST-01 (1281 ONTs): card refresh
 `lt:1/1/3` with `enumeration: auto` 1455 s (before the family reads) to 1040 s, with
-identical results (5961 sections, 615 discovery requests, 1222 objects); ONT refresh
+identical results (5961 sections, 615 discovery requests, 1222 objects, the same 578
+gaps); ONT refresh
 45 s to 10.7 s.
 See the upgrade note under "One registry of family reads" for discovery results recorded
 before this release.

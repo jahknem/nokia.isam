@@ -83,6 +83,7 @@ options:
           - Not combined with O(reads[].ids) or O(reads[].section).
         type: list
         elements: str
+        version_added: "1.2.0"
       meta:
         description: Caller data returned unchanged with the read's result.
         type: dict
