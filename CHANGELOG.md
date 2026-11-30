@@ -26,6 +26,15 @@
   all 615 discovery relations have the same children, results identical. `stats.source_reads`
   now counts the scoped reads (37 to 185).
 
+### Connection: shorter device information
+
+- The cliconf plugin's device information (asked once per connection, so once per job)
+  reads `show equipment slot nt-a` instead of the whole slot table filtered on the device,
+  and no longer reads `show equipment slot nt-a detail`, whose serial number was never
+  returned. Same model and version (ISAM-HOST-01: `get_capabilities` 2.4 s to 1.7 s,
+  including the SSH login). A reply without the model or release now leaves that value
+  empty instead of failing the connection.
+
 ### Refresh: ONT slots discovered from the slots family read
 
 - ONT -> ONT slot discovery reads the `equipment ont slot` node as `flat detail`, the

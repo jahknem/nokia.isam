@@ -341,30 +341,21 @@ class Cliconf(CliconfBase):
             'network_os_image': <str>,
             'network_os_platform': <str>,
         },"""
-        # raise Exception("This is an example exception.")
+        # Asked once per connection (every task's get_capabilities): two short reads.
+        # 'show equipment slot nt-a' (0.34 s on ISAM-HOST-01) instead of the whole slot table
+        # filtered on the device (0.59 s), same row; no 'show equipment slot nt-a detail'
+        # (1.04 s), whose serial number was read but never returned.
         if not self._device_info:
             device_info = dict()
             device_info['network_os'] = 'isam'
             device_info['network_os_platform'] = 'Nokia 7330'
-            nt_a = self.get("show equipment slot | match exact:nt-a")
-            device_info['network_os_model'] = nt_a.split()[1]
-            
-
-            # sys_info_text = self.get("info configure system detail")
-            # pattern = r"serial-no\s*:\s*(\S+)"
-            # match = re.search(pattern, sys_info_text)
+            nt_a = self.get("show equipment slot nt-a")
+            match = re.search(r"^\s*nt-a\s+(\S+)", nt_a or "", re.M)
+            device_info['network_os_model'] = match.group(1) if match else None
 
             show_software_mngt_text = self.get("show software-mngt version etsi detail")
-            pattern = r"isam-release\s*:\s*(\S+)"
-            match = re.search(pattern, show_software_mngt_text)
-            software= match.group(1)
-
-            serial_number_text = self.get("show equipment slot nt-a detail")
-            pattern = r"serial-no\s*:\s*(\S+)"
-            match = re.search(pattern, serial_number_text)
-            serial_number = match.group(1)
-
-            device_info['network_os_version'] = software
+            match = re.search(r"isam-release\s*:\s*(\S+)", show_software_mngt_text or "")
+            device_info['network_os_version'] = match.group(1) if match else None
 
             self._device_info = device_info
 

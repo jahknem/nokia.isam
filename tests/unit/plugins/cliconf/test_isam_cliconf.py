@@ -140,3 +140,31 @@ def test_options_are_restored_when_the_read_fails():
         raise AssertionError("expected the device error")
     assert connection.options["persistent_buffer_read_timeout"] == 0.1
     assert connection.options["terminal_stdout_re"] is None
+
+
+def test_device_info_from_two_short_reads():
+    replies = {
+        "show equipment slot nt-a": "\n".join([
+            "=" * 40, "slot table", "=" * 40,
+            "slot       |actual-type|enabled|error-status          |availability |restrt-cnt",
+            "-----------+-----------+-------+----------------------+-------------+----------",
+            "nt-a        fant-f      yes     no-error               available     0", "-" * 40]),
+        "show software-mngt version etsi detail": "isam-release : R6.2.04m\n",
+    }
+    plugin = object.__new__(Cliconf)
+    plugin._device_info = {}
+    sent = []
+    plugin.get = lambda command: sent.append(command) or replies[command]
+    info = plugin.get_device_info()
+    assert info["network_os_model"] == "fant-f" and info["network_os_version"] == "R6.2.04m"
+    assert sent == ["show equipment slot nt-a", "show software-mngt version etsi detail"]
+    plugin.get_device_info()
+    assert len(sent) == 2  # once per connection
+
+
+def test_device_info_without_a_recognized_reply_has_no_values_instead_of_failing():
+    plugin = object.__new__(Cliconf)
+    plugin._device_info = {}
+    plugin.get = lambda command: "unexpected"
+    info = plugin.get_device_info()
+    assert info["network_os_model"] is None and info["network_os_version"] is None
