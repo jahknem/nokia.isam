@@ -5,7 +5,7 @@ from __future__ import absolute_import, division, print_function
 from copy import deepcopy
 
 from ansible.module_utils._text import to_text
-from ansible_collections.nokia.isam.plugins.module_utils.network.isam.common import covers_entry, deleted_targets
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.common import covers_entry, deleted_targets, warn_outdated_full_entry
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.resource_module import IsamResourceModule
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.dist_service.dist_service import Isam_dist_serviceFacts
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.facts import Facts
@@ -48,6 +48,7 @@ class Isam_dist_service(IsamResourceModule):
                 if covers_entry(wantd.get(have["name"], {}), have, ("name",)):
                     self.addcmd(have, "service", True)
                 else:
+                    warn_outdated_full_entry(self._module, "service %s" % have["name"], wantd.get(have["name"], {}), have, ("name",))
                     self.compare(parsers=self.parsers, want=target, have=have)
             return
         if self.state == "overridden":

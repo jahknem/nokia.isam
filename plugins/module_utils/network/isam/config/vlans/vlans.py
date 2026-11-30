@@ -19,7 +19,7 @@ created.
 
 import re
 
-from ansible_collections.nokia.isam.plugins.module_utils.network.isam.common import covers_entry, deleted_targets
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.common import covers_entry, deleted_targets, warn_outdated_full_entry
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.facts import (
     Facts,
 )
@@ -88,6 +88,7 @@ class Vlans(IsamResourceModule):
                 if covers_entry(wantd.get(str(have["id"]), {}), have, ("id",)):
                     self.addcmd(have, "id", True)
                 else:
+                    warn_outdated_full_entry(self._module, "VLAN %s" % have["id"], wantd.get(str(have["id"]), {}), have, ("id",))
                     self.compare(parsers=self.parsers, want=target, have=have)
             return
 

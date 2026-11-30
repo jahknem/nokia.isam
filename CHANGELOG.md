@@ -15,6 +15,19 @@
   ONT interface command only, which `isam_equipment_onts` follows): a combined
   `lpt-mode disabled admin-state down` was applied as a whole on the lab UNI.
 
+### `deleted`: warning for an outdated full entry
+
+- A deletion request removes an instance when it gives the identity alone or names every
+  attribute the device has; otherwise only the named attributes are reset. A full entry
+  gathered earlier therefore stops removing the instance once the device has gained an
+  attribute, silently (the caller's lab incident: an ONT's fields reset instead of the ONT
+  removed). Now the module warns in that case -- the request names at least two
+  attributes with their current values and the device has more -- and names the
+  attributes not covered (no values). Behaviour unchanged. Where an instance can be
+  removed: the families on `IsamResourceModule`'s instance tables, `isam_vlans`,
+  `isam_equipment_onts`, `isam_dist_service`, trap managers. docs/ont-change-sets.md no
+  longer says full entries need no trimming: give the identity alone to remove.
+
 ## 1.3.0
 
 ### Write verification: is the configuration read back what was asked for?

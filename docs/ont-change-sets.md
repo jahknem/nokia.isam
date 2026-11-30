@@ -1,8 +1,13 @@
 # ONT configuration change sets
 
 Resource modules accept the canonical configuration returned by `state: gathered`
-or `isam_facts` as input. Callers do not need to trim full entries to identities
-before passing them to `state: deleted`.
+or `isam_facts` as input. For `state: deleted`, give the **identity alone** to remove an
+instance. A full entry removes it only while it names every attribute the device
+currently has (`common.covers_entry`); otherwise the request names attributes, and only
+those are reset (docs/development-style.md). An entry gathered earlier is therefore not a
+safe removal request: once the device has gained an attribute, the instance stays. The
+module warns in that case (a request naming at least two attributes with their current
+values, while the device has more), naming the attributes it does not cover.
 
 Use **check mode** while reviewing a change set. Modules read the current device
 state and return `commands`, but do not call `edit_config`. This renders a comparison;
