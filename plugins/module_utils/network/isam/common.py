@@ -316,6 +316,24 @@ def covers_entry(want, have, keys):
     return not named or present <= named
 
 
+def warn_outdated_full_entry(module, what, want, have, keys):
+    """Warn when a deletion request looks like a full entry read earlier but does not cover
+    the instance (covers_entry false): it names at least two attributes, all with the values
+    the device has, and the device has more. Such a request resets only the named attributes
+    and the instance stays -- the caller probably meant to remove it (an entry gathered before
+    the device gained an attribute). The warning names the extra attributes, never values."""
+    keys = set(keys)
+    named = dict((k, v) for k, v in (want or {}).items() if k not in keys and v is not None)
+    present = dict((k, v) for k, v in (have or {}).items() if k not in keys and v not in (None, [], {}))
+    extra = sorted(set(present) - set(named))
+    if len(named) < 2 or not extra or any(present.get(k) != v for k, v in named.items()):
+        return
+    module.warn(
+        "%s: the deletion names %d attributes with their current values but not %s, which "
+        "the device also has; only the named attributes are reset and the instance stays. "
+        "Give the identity alone to remove it." % (what, len(named), ", ".join(extra)))
+
+
 def deleted_targets(wantd, haved, keys):
     """For state deleted: (target, have) per instance to reset.
 

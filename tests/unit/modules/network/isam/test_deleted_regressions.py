@@ -545,3 +545,36 @@ def test_alarm_entry_deleted_resets_only_the_named_fields(monkeypatch, entry, ex
     assert not result.get("failed"), result.get("msg")
     assert result["commands"] == expected
     assert any("no removal form" in w for w in result["_warnings"]) is warned
+
+
+def _outdated(warnings):
+    return [w for w in warnings if "Give the identity alone" in w]
+
+
+def test_an_outdated_full_entry_warns_that_the_instance_stays(monkeypatch):
+    # gathered before the VLAN gained a name: covers_entry is false, only the named
+    # attributes are reset, the VLAN stays -- now with a warning naming what it misses
+    text = "configure vlan id 3999 mode residential-bridge name TEST-1 in-qos-prof-name name:TEST-2\n"
+    gathered_before = {"id": 3999, "mode": "residential-bridge", "name": "TEST-1"}
+    result = run_module(monkeypatch, "isam_vlans", {"state": "deleted", "config": [gathered_before]}, text)
+    assert "configure vlan no id 3999" not in result["commands"]
+    (warning,) = _outdated(result["_warnings"])
+    assert "VLAN 3999" in warning and "in_qos_prof_name" in warning and "TEST" not in warning
+    # the identity alone, a current full entry, or a deliberate single attribute: no warning
+    for config in ({"id": 3999}, {"id": 3999, "name": "TEST-1"}):
+        assert not _outdated(run_module(monkeypatch, "isam_vlans", {"state": "deleted", "config": [config]}, text)["_warnings"])
+    current = run_module(monkeypatch, "isam_vlans", {"state": "parsed", "running_config": text})["parsed"][0]
+    full = run_module(monkeypatch, "isam_vlans", {"state": "deleted", "config": [current]}, text)
+    assert full["commands"] == ["configure vlan no id 3999"] and not _outdated(full["_warnings"])
+
+
+def test_an_outdated_full_ont_entry_warns_instead_of_silently_resetting(monkeypatch):
+    # the caller's lab incident: a full ONT entry from an older read reset its fields ('no sernum
+    # no fec-up ...') instead of removing the ONT
+    text = ("configure equipment ont interface 1/1/5/1/3 sw-ver-pland auto fec-up enable desc1 TEST-1\n"
+            "configure equipment ont interface 1/1/5/1/3 admin-state up\n")
+    entry = {"ont_idx": "1/1/5/1/3", "sw_ver_pland": "auto", "fec_up": "enable"}
+    result = run_module(monkeypatch, "isam_equipment_onts", {"state": "deleted", "config": {"interfaces": [entry]}}, text)
+    assert not result.get("failed"), result.get("msg")
+    assert "configure equipment ont no interface 1/1/5/1/3" not in result["commands"]
+    assert _outdated(result["_warnings"]), result["_warnings"]

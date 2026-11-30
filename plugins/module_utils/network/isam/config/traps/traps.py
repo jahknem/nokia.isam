@@ -17,6 +17,7 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.fact
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.common import (
     canonical_key,
     covers_entry,
+    warn_outdated_full_entry,
     requested_sections,
 )
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.rm_templates.traps import (
@@ -141,6 +142,8 @@ class Isam_traps(ResourceModule):
                     have_entry = h_map.get(key)
                     if have_entry and no_prefix and not covers_entry(want_entry, have_entry, [key_field]):
                         named[key] = (want_entry, have_entry)
+                        warn_outdated_full_entry(self._module, "trap %s %s" % (section[:-1], key), want_entry,
+                                                 have_entry, [key_field])
                 # A manager named with some of its fields keeps the others: only the named
                 # fields are reset (docs/development-style.md); its identity alone, or every
                 # field it has, still removes it.

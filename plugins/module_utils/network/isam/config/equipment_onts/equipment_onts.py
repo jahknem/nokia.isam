@@ -11,7 +11,11 @@ from copy import deepcopy
 
 from ansible.module_utils.six import iteritems
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.resource_module import IsamResourceModule
-from ansible_collections.nokia.isam.plugins.module_utils.network.isam.common import covers_entry, is_masked_secret
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.common import (
+    covers_entry,
+    is_masked_secret,
+    warn_outdated_full_entry,
+)
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.facts import Facts
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.equipment_onts.equipment_onts import Equipment_ontsFacts
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.facts_base import unwrap_response
@@ -341,6 +345,8 @@ class Equipment_onts(IsamResourceModule):
                 if covers_entry(want, have, (key,)):
                     self.addcmd(have, parser_prefix, negate=True)
                     continue
+                warn_outdated_full_entry(self._module, "ONT %s %s" % (parser_prefix.split(".")[0], item_key), want,
+                                         have, (key,))
                 # named settings only: reset them, the ONT / slot stays
                 for field in fields:
                     if self._get(want, field) is not None and self._get(have, field) is not None:

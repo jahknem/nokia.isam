@@ -51,6 +51,7 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.write_veri
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.common import (
     compact_cli_commands,
     covers_entry,
+    warn_outdated_full_entry,
     requested_sections,
 )
 
@@ -347,6 +348,8 @@ class TableResourceModule(IsamResourceModule):
                 if covers_entry(want_entry, have_entry, [ident]):
                     self.commands.append(self.TABLE.removal_command(node, name))
                 else:
+                    warn_outdated_full_entry(self._module, "%s %s" % (node.path[-1] if node.path else self.resource, name),
+                                             want_entry, have_entry, [ident])
                     named = set(key for key, value in want_entry.items() if key != ident and value is not None)
                     keep = dict((key, value) for key, value in have_entry.items() if key not in named)
                     self.commands.extend(self.TABLE.diff_commands(node, name, keep, have_entry, "replaced"))
