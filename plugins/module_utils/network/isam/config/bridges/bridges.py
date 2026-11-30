@@ -183,8 +183,11 @@ class Bridges(IsamResourceModule):
         pvid = str(want["pvid"]) if want.get("pvid") is not None else None
         pvid_vlan_new = pvid is not None and not any(str(vid) == pvid for vid in have_vlans)
         order = sorted(want_vlans, key=lambda vid: 0 if pvid_vlan_new and str(vid) == pvid else 1)
+        pvids = {str(port.get("pvid")) for port in (want, have) if port.get("pvid") is not None}
         for vid in order:
             have_vlan = have_vlans.pop(vid, {})
+            if self._forwarder_changes(want_vlans[vid], have_vlan):
+                have_vlan = self._leave_port(port_name, vid, pvids)
             self._compare_vlan(port_name, vid, want_vlans[vid], have_vlan)
             if pvid_vlan_new and str(vid) == pvid:
                 self.commands.extend(deferred_pvid_commands)
@@ -213,6 +216,43 @@ class Bridges(IsamResourceModule):
                 entry["vlan_id"] = list(vlans.values())
             merged[key] = entry
         return merged
+
+    # What attaches a VLAN port to its L2 forwarder. The device does not change it on a VLAN
+    # that is on the port ("VLAN MGT error 150 : The VLAN port is already attached to a
+    # L2-forwarder", lab ISAM, l2fwder-vlan 710 -> 711): the VLAN leaves the port and joins
+    # again with every attribute.
+    # vlan-scope l2fwder is the default: a read omits it.
+    FORWARDER_KEYS = {"l2fwder_vlan": None, "vlan_scope": "l2fwder"}
+
+    @classmethod
+    def _forwarder_changes(cls, want_vlan, have_vlan):
+        """True when a VLAN on the port is wanted on another L2 forwarder."""
+        if not have_vlan or not isinstance(want_vlan, dict):
+            return False
+        for key, default in cls.FORWARDER_KEYS.items():
+            wanted = want_vlan.get(key)
+            if wanted is None or wanted == "none":
+                continue
+            have = have_vlan.get(key)
+            if str(wanted) != str(default if have in (None, "none") else have):
+                return True
+        return False
+
+    def _leave_port(self, port_name, vid, pvids):
+        """The VLAN leaves the port (it is then compared against nothing: rendered complete).
+
+        Its VLAN port goes with it, and with that what is configured on the VLAN port
+        (interface vlan-port:, QoS vlan:, relays). The PVID VLAN (before or after this
+        request) cannot leave its port.
+        """
+        if str(vid) in pvids:
+            raise ValueError(
+                "bridge port %s: VLAN %s is the PVID; its L2 forwarder changes only by "
+                "removing and adding the VLAN, which the device refuses for the PVID. "
+                "Set another PVID first." % (port_name, vid)
+            )
+        self.commands.append("configure bridge port %s no vlan-id %s" % (port_name, vid))
+        return {}
 
     def _normalize_port(self, data):
         data = normalize_resource_keys(data)

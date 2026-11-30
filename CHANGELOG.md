@@ -16,6 +16,18 @@ gaps); ONT refresh
 See the upgrade note under "One registry of family reads" for discovery results recorded
 before this release.
 
+### Fix: another network VLAN for a VLAN on a bridge port
+
+- `isam_bridges` (`merged`, `replaced`, `overridden`): another `l2fwder_vlan` or
+  `vlan_scope` for a VLAN already on the port was sent as `vlan-id N l2fwder-vlan M`. The
+  device refuses that (`VLAN MGT error 150 : The VLAN port is already attached to a
+  L2-forwarder`, ISAM-LAB-01, 710 to 711). Now the VLAN leaves the port
+  (`no vlan-id N`) and joins again with all its attributes, static users included. Its
+  VLAN port goes with it, and with that what is configured on it (interface, QoS,
+  relays). The PVID VLAN (before or after the request) is refused with a message: set
+  another PVID first. Same forwarder, or the default `vlan-scope l2fwder` that a read
+  omits: unchanged.
+
 ### Fix: an IPv6 antispoofing slot with only defaults read as unverified
 
 - `isam_ipv6_antispoofing_slot` targeted reads add `detail`
