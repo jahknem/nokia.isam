@@ -1,7 +1,7 @@
 """PPPoE L2 statistics is a switch without attributes (live write, ISAM-LAB-01 2026-11-30).
 
-On: the targeted read prints the header only (also with detail), the whole read no line.
-Off: "instance does not exist". Only the explicit error proves absence.
+On: the targeted read prints the header only (also with detail); the whole read lists the port.
+Off: "instance does not exist". Only the explicit error proves absence in a targeted read.
 """
 import pytest
 
@@ -29,7 +29,7 @@ def test_disabled_statistics_are_absent_only_by_the_explicit_error(monkeypatch, 
     assert (r["returned_ids"], r["confirmed_absent_ids"]) == ([], [VP])
 
 
-def test_the_whole_family_read_never_proves_absence():
-    # The whole read prints no line for an enabled port: a family read would call it absent.
+def test_the_section_has_the_silent_policy_and_no_family_read_yet():
+    # family_read_for skips every section with an absence policy.
     assert absence_policy("pppoel2_statistics", "config") == "silent"
     assert family_read_for("pppoel2_statistics", "config", ["vlan-port:1/1/1/1/1/1/1:%d" % n for n in range(1000)]) is None
