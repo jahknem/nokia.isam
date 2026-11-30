@@ -105,7 +105,11 @@ class Cliconf(CliconfBase):
         # the reply's last 256 bytes, whose start can fall inside a line. A command's prompt
         # always follows the echo line. Not anchored at the end: the device can print an
         # alarm message right after the prompt, which must not leave the read waiting.
-        pattern = r"(?<=[\r\n])[^\s>#]*" + re.escape(user + ">#")
+        # Any prompt of the login user, also a context prompt: a read command can leave the
+        # CLI in a context ('show pon interface' is incomplete and answers with
+        # '<system>:<user>>show>pon>interface#'); waiting for the top-level prompt there
+        # left the read waiting until the command timeout (1.2.1).
+        pattern = r"(?<=[\r\n])[^\s>#]*" + re.escape(user + ">") + r"[^\r\n#]*#"
         return {"terminal_stdout_re": [{"pattern": pattern}], "persistent_buffer_read_timeout": 0.0}
 
     def _send_with_options(self, options, **kwargs):
