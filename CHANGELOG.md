@@ -5,7 +5,8 @@
 ### Write verification: is the configuration read back what was asked for?
 
 - After sending commands, a resource module already read the configuration back
-  (`after`; the targeted families read only the named instances). Nothing compared it with
+  (`after`, read like `before`: some families only the named instances, others, e.g.
+  `isam_vlans`, the whole family). Nothing compared it with
   the request. Now the module does, with its own comparison: it generates the commands
   again against `after` and returns `verification: {verified, remaining_commands}`. No
   command left: the device holds what was asked for, and a second run would send nothing.
@@ -13,7 +14,8 @@
   value the device did not take or stores differently).
 - It never fails the module (the write has happened); `failed_when: not
   result.verification.verified` makes a task fail on a difference. `verified: null` with a
-  `message` when the comparison could not be made. Not in check mode and not for offline
+  `message` when the comparison could not be made (the family's own refusal message, as
+  it would fail the task). Not in check mode and not for offline
   renders (nothing was sent). No extra device read: `after` was read before as well.
 - In every module built on `IsamResourceModule` (45 modules) and in `isam_arp_relay` and
   `isam_dhcp_relay`; documented in their RETURN (`tools/sync_resource_return_docs.py`).

@@ -6,7 +6,7 @@
 The ISAM has no candidate configuration and no commit/confirm, so a write cannot be
 checked or rolled back by the device. What the collection can do is compare: after
 sending commands, netcommon's ResourceModule already reads the configuration back
-(``after``, for the targeted families only the named instances). This mixin compares
+(``after``, read like ``before``: some families only the named instances). This mixin compares
 the request with that read, with the module's own comparison: it generates the
 commands again, against ``after`` instead of ``before``.
 
@@ -27,7 +27,8 @@ A caller that wants a failed task uses ``failed_when: not result.verification.ve
 Reported only when commands were sent (not in check mode, not for offline renders).
 ``verified: null`` with a ``message`` when the comparison could not be made (the
 family refuses the request against the new state, e.g. a mandatory option for an
-instance that has disappeared); the message never contains command text.
+instance that has disappeared); the message is then the family's own refusal message,
+the same text that would fail the task, and may name the refused command.
 
 Nothing is rolled back: undoing a write is another write, built from ``before`` and
 checked like any other change.
