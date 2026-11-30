@@ -101,6 +101,19 @@ after:
   returned: when I(state) is C(merged), C(replaced), C(overridden) or C(deleted), commands were generated
     and no I(running_config) was given
   type: dict
+verification:
+  description:
+  - After a write, whether the configuration read back (I(after)) matches the request. The module compares
+    the request with I(after) as it compared it with I(before) and lists what it would still send.
+  - C(verified) is true when no command is left, false when C(remaining_commands) lists commands still
+    needed, and null with a C(message) when the comparison could not be made. The module never fails because
+    of it; use C(failed_when) for that.
+  returned: when I(state) is C(merged), C(replaced), C(overridden) or C(deleted) and commands were sent
+    (not in check mode, no I(running_config))
+  type: dict
+  sample:
+    verified: true
+    remaining_commands: []
 commands:
   description:
   - 'The commands sent to the device (in check mode: that would be sent).'

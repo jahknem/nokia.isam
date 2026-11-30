@@ -132,6 +132,28 @@ command (reset their attributes), values shown for unset (`none`, `not-applicabl
 
 Compare typed values (ints as ints); do not paper over type differences with `str()`.
 
+### Write verification
+
+After a write the module compares the request with the configuration read back
+(`after`, which netcommon reads whenever commands were sent; the targeted families read
+only the named instances, as for `before`). `write_verification.WriteVerification`
+generates the commands once more, with `after` as `have`, and reports
+`verification: {verified, remaining_commands}`: no command left means the device holds
+what was asked for. The comparison is the family's own, so there is no second definition
+of "equal": defaults, identities, removal forms and the state semantics above all apply.
+It never sends anything and never fails the module; a family refusing the request
+against the new state yields `verified: null` with a message.
+
+Every `IsamResourceModule` has it. A family on netcommon's `ResourceModule` adds the mixin
+before that base (`isam_arp_relay`, `isam_dhcp_relay`). A family that transforms `have`
+in `__init__` (keyed by name, normalized) overrides `verification_have` with the same
+transformation, otherwise `after` would not compare like `before`. A family that builds its
+commands outside `generate_commands` cannot be verified this way and reports
+`verified: null`.
+
+The ISAM has no candidate configuration and no commit/confirm, so nothing is rolled back:
+undoing a write is another write, built from `before` and checked like any other.
+
 ### Command safety
 
 No command containing a control character (U+0000-U+001F, U+007F) leaves the

@@ -7,9 +7,10 @@ from copy import deepcopy
 from ansible_collections.ansible.netcommon.plugins.module_utils.network.common.rm_base.resource_module import ResourceModule
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.arp_relay.arp_relay import Isam_arp_relayFacts
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.rm_templates.arp_relay import Isam_arp_relayTemplate
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.write_verification import WriteVerification
 
 
-class Isam_arp_relay(ResourceModule):
+class Isam_arp_relay(WriteVerification, ResourceModule):
     def __init__(self, module):
         super(Isam_arp_relay, self).__init__(
             empty_fact_val=[], facts_module=Isam_arp_relayFacts(module), module=module,
@@ -21,6 +22,9 @@ class Isam_arp_relay(ResourceModule):
     @staticmethod
     def _by_name(items):
         return {item["name"]: item for item in (items or [])}
+
+    def verification_have(self, after):
+        return self._by_name(after)
 
     def execute_module(self):
         if self.state == "rendered":

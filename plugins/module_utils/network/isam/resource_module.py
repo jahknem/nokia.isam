@@ -22,6 +22,8 @@ netcommon's ResourceModule with the ISAM CLI adaptations:
   (parsed like ``parsed``) or as the canonical resource JSON. With ``deleted`` and no
   ``config`` this renders the removal of everything in ``running_config`` — the offline
   counterpart of ``rendered`` for deletions (e.g. the caller previews a move/copy/delete).
+* write verification: after a write, the request is compared with the configuration
+  read back (``verification`` in the result; ``write_verification``).
 """
 from __future__ import absolute_import, division, print_function
 
@@ -45,6 +47,7 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.cli_safety
     UnsafeCliCommandError,
     check_cli_commands,
 )
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.write_verification import WriteVerification
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.common import (
     compact_cli_commands,
     covers_entry,
@@ -103,7 +106,7 @@ def _without_aliases(value, spec):
     return value
 
 
-class IsamResourceModule(ResourceModule):
+class IsamResourceModule(WriteVerification, ResourceModule):
     """ResourceModule for ISAM CLI resources (see the module docstring)."""
 
     # Regexes with named groups ``scope`` and ``suffix`` (see compact_cli_commands).

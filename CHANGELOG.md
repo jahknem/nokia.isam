@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.3.0
+
+### Write verification: is the configuration read back what was asked for?
+
+- After sending commands, a resource module already read the configuration back
+  (`after`; the targeted families read only the named instances). Nothing compared it with
+  the request. Now the module does, with its own comparison: it generates the commands
+  again against `after` and returns `verification: {verified, remaining_commands}`. No
+  command left: the device holds what was asked for, and a second run would send nothing.
+  Commands left: exactly what still differs (an instance still there after its removal, a
+  value the device did not take or stores differently).
+- It never fails the module (the write has happened); `failed_when: not
+  result.verification.verified` makes a task fail on a difference. `verified: null` with a
+  `message` when the comparison could not be made. Not in check mode and not for offline
+  renders (nothing was sent). No extra device read: `after` was read before as well.
+- In every module built on `IsamResourceModule` (45 modules) and in `isam_arp_relay` and
+  `isam_dhcp_relay`; documented in their RETURN (`tools/sync_resource_return_docs.py`).
+  The 25 modules on netcommon's `ResourceModule` without the mixin return no `verification`.
+- No rollback: the ISAM has no candidate configuration or commit/confirm. Undoing a write is
+  another write built from `before`.
+
 ## 1.2.3
 
 ### Faster session start: capabilities without device commands
