@@ -373,7 +373,8 @@ for _source in SOURCES.values():
 # VLAN ports (one per 'vlan-id' entry). Absence follows the targeted-read contract of
 # a 'flat detail' single read: header only or "instance does not exist" is none; a
 # missing lower interface is a gap.
-# Up to this many scoped parents (UNIs and PONs together) in one discovery call the scoped
+# Up to this many scoped reads (one per UNI or PON, 'reads' per parent where a source
+# declares it: 14 per ONT for its slots) in one discovery call the scoped
 # reads are used (about 0.23 s per UNI on the lab, 0.5 s per PON on ISAM-HOST-01); beyond it
 # the device-wide reads (the stack: 7.5 s on the lab with 1103 rows, 69 s on ISAM-HOST-01;
 # the ONT status table: 27 s on ISAM-HOST-01) are cheaper. A bridge port's VLAN ports reuse
@@ -390,7 +391,18 @@ SCOPED_SOURCES = {  # type: dict
     # omits). A PON alone names its parent, so the device-wide table is not needed.
     ("pon", "ont"): {"command": scoped_command("ont_status", "%s"), "read_scope": "scoped",
                      "kind": "ont_status_table", "evidence": "live_verified"},
+    # One ONT's slots, read slot by slot over the whole documented range ('Gpon::OntSlotId
+    # range [1...14]', CLI reference 6.14, ONT Card Configuration Command): every slot
+    # answers with its line (planned-card-type is mandatory, so it always prints) or
+    # "instance does not exist" (read-only ISAM-HOST-01 2026-11-29, about 0.07 s per slot).
+    # Exhaustive over the identity space, so absence is proven, not taken from a rule. It
+    # costs ONT_SLOT_RANGE reads per ONT against one node read (9.9 s on ISAM-HOST-01).
+    # Live equivalence (read-only, ISAM-HOST-01 2026-11-30): 12 ONTs, scanned children equal to
+    # the node's, including ONTs that never came up and the .../100 placeholders.
+    ("ont", "ont_slot"): {"command": "info configure equipment ont slot %s/1-14 flat detail", "read_scope": "scoped",
+                          "kind": "ont_slot_scan", "evidence": "live_verified", "reads": 14},
 }
+ONT_SLOT_RANGE = range(1, 15)
 
 
 def _scoped_source(kind, child_kind, identity):
