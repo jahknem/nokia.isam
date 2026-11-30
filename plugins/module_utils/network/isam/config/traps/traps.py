@@ -16,6 +16,7 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.fact
 )
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.common import (
     canonical_key,
+    covers_entry,
     requested_sections,
 )
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.rm_templates.traps import (
@@ -135,7 +136,18 @@ class Isam_traps(ResourceModule):
 
         if self.state == "deleted":
             if w_map:
-                h_map = {k: v for k, v in iteritems(h_map) if k in w_map}
+                named = {}
+                for key, want_entry in iteritems(w_map):
+                    have_entry = h_map.get(key)
+                    if have_entry and no_prefix and not covers_entry(want_entry, have_entry, [key_field]):
+                        named[key] = (want_entry, have_entry)
+                # A manager named with some of its fields keeps the others: only the named
+                # fields are reset (docs/development-style.md); its identity alone, or every
+                # field it has, still removes it.
+                for key, (want_entry, have_entry) in iteritems(named):
+                    self._compare_entry(self._without_named(want_entry, have_entry, key_field), have_entry,
+                                        section, key_field)
+                h_map = {k: v for k, v in iteritems(h_map) if k in w_map and k not in named}
                 w_map = {}
             else:
                 h_map = dict(h_map)
@@ -163,6 +175,20 @@ class Isam_traps(ResourceModule):
         for key, want_entry in iteritems(w_map):
             have_entry = h_map.pop(key, {})
             self._compare_entry(want_entry, have_entry, section, key_field)
+
+    @staticmethod
+    def _without_named(want, have, key_field):
+        """What a manager keeps when the named fields of ``want`` are reset: its other fields;
+        a named trap type is switched off (its default), priority and shaping fields are
+        left out, so the comparison sends their 'no' form."""
+        trap_types = set(canonical_key(cli_name) for cli_name in TRAP_TYPE_NAMES)
+        target = {}
+        for field, value in iteritems(have):
+            if field == key_field or want.get(field) is None:
+                target[field] = value
+            elif field in trap_types:
+                target[field] = False
+        return target
 
     def _reset_omitted_trap_types(self, want, have, section, key_field):
         """Set omitted trap-type bools in want to False so that

@@ -132,13 +132,17 @@ class Alarm(ResourceModule):
             ("hgutr069_custs", lambda c: c["alarm_id"], self._hgutr069),
         ):
             haved = _by_key(have.get(section), key)
+            wantd = {}
             if want:
                 if section not in want:
                     continue
-                names = set(key(item) for item in want[section])
-                haved = dict((k, v) for k, v in haved.items() if k in names)
-            for item in haved.values():
-                handler({}, item, remove=True)
+                wantd = _by_key(want[section], key)
+                haved = dict((k, v) for k, v in haved.items() if k in wantd)
+            for name, item in haved.items():
+                if section == "entries" and wantd.get(name):
+                    self._entry_named(wantd[name], item)
+                else:
+                    handler({}, item, remove=True)
 
     def _compare_list(self, want, have, section, key, handler):
         wantd = _by_key(want.get(section), key)
@@ -214,6 +218,20 @@ class Alarm(ResourceModule):
                     parts.append(cli if value else "no %s" % cli)
         if parts:
             self.commands.append("configure alarm entry %s %s" % (index, " ".join(parts)))
+
+    def _entry_named(self, want, have):
+        """deleted for one entry of the request: its index alone resets the entry ('no
+        severity'); named fields reset only themselves. The flags have no reset form ('no
+        logging' sets false, not the default): named, they are left and named in a warning."""
+        named = [field for field in ("severity",) + tuple(f for f, _cli in ENTRY_FLAGS)
+                 if field in want and want[field] is not None]
+        if not named:
+            return self._entry({}, have, remove=True)
+        if "severity" in named and have.get("severity"):
+            self.commands.append("configure alarm entry %s no severity" % have["index"])
+        flags = [field for field in named if field != "severity"]
+        if flags:
+            self._warn_unremovable("alarm entry %s" % have["index"], flags, have)
 
     def _filter(self, want, have, remove=False):
         source = want or have
