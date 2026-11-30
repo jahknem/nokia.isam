@@ -29,7 +29,8 @@ def test_disabled_statistics_are_absent_only_by_the_explicit_error(monkeypatch, 
     assert (r["returned_ids"], r["confirmed_absent_ids"]) == ([], [VP])
 
 
-def test_the_section_has_the_silent_policy_and_no_family_read_yet():
-    # family_read_for skips every section with an absence policy.
+def test_the_whole_read_lists_enabled_ports_so_a_family_read_is_allowed():
+    # Live: the whole read lists an enabled port and nothing for a disabled one.
     assert absence_policy("pppoel2_statistics", "config") == "silent"
-    assert family_read_for("pppoel2_statistics", "config", ["vlan-port:1/1/1/1/1/1/1:%d" % n for n in range(1000)]) is None
+    entry = family_read_for("pppoel2_statistics", "config", ["vlan-port:1/1/1/1/1/1/1:%d" % n for n in range(4)])
+    assert entry is not None and entry["lists_silent"]

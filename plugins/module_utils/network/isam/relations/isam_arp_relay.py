@@ -11,8 +11,9 @@ RELATIONS = {
     "targeted_writes": True,
     "sections": {
         # Per VLAN port ("configure arp-relay statistics (vlan-port)", ARP-RELAY 28.2). The
-        # switch is an instance without attributes: the whole read never lists it, but its
-        # single read answers "instance does not exist" when off and only the header when on;
+        # switch is an instance without attributes: the whole read lists it when on and has no
+        # line for it when off (live write ISAM-LAB-01 2026-11-30); its single read answers
+        # "instance does not exist" when off and only the header when on;
         # 'show arp-relay-stats <port> vlan <vlan> extensive' prints counters only when on
         # (ISAM-LAB-01 2026-11-26, scratch VLAN ports on card 6 and PON 1/1/7/16).
         "config": {"identity": "name", "object": "interface", "kinds": ["vlan_port"]},

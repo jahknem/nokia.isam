@@ -84,6 +84,7 @@ def _family_read(module, connection, sources, read, entry):
     if isinstance(cached, Exception):
         return None
     reply, read_at = cached
+    reply = family_reads.despin(reply)  # spinner residue would hide an instance line from parser and prefix
     resource, section, ids = read["resource"], read["section"], read["ids"]
     try:
         parsed_ids, items = _parsed(module, resource, section, reply)

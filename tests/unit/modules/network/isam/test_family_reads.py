@@ -62,7 +62,7 @@ def test_each_family_read_finds_the_instance_lines_of_its_section(resource, sect
         def fail_json(self, **kw):
             raise AssertionError(kw)
     parsed, _items = _parsed(Module(), resource, section, reply)
-    if resource == "pppoe_client_interface":
+    if resource in ("pppoe_client_interface", "pppoel2_statistics"):
         assert parsed == set()  # no facts parser: a named instance stays unverified, read targeted
     else:
         assert str(identity) in parsed, (resource, section, parsed)
@@ -213,3 +213,60 @@ def test_the_ont_family_reads_are_flat_detail_and_chosen_only_above_their_thresh
     ids = ["1/1/1/1/%d" % n for n in range(1, entry["min_ids"] + 1)]
     assert family_read_for(resource, section, ids) is entry
     assert family_read_for(resource, section, ids[:-1]) is None
+
+
+
+@pytest.mark.parametrize("resource", ["pppoel2_statistics", "isam_arp_relay"])
+def test_a_silent_section_whose_whole_read_lists_enabled_instances_proves_both_states(resource):
+    entry = FAMILY_READS[(resource, "config")]
+    on, off = "vlan-port:1/1/5/10/1/1/1:10", "vlan-port:1/1/5/10/1/1/1:20"
+    reply = "%s %s\n%s\n" % (entry["prefix"], on, END)
+    parsed = {on} if resource == "isam_arp_relay" else set()
+    returned, absent, unverified = classify(reply, entry, [on, off], parsed)
+    assert off in absent and on not in absent   # never absent when the line names it
+    assert family_read_for(resource, "config", [on, off, "a", "b"]) is entry
+
+
+def test_every_other_section_with_an_absence_policy_stays_targeted(monkeypatch):
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.targeted import ABSENCE_POLICY
+    for resource, sections in ABSENCE_POLICY.items():
+        for section, policy in sections.items():
+            entry = FAMILY_READS.get((resource, section))
+            if entry and entry.get("lists_silent") and policy == "silent":
+                continue
+            assert family_read_for(resource, section, ["x%d" % n for n in range(10000)]) is None, (resource, section)
+    # The exception needs both: the silent policy and the evidenced entry flag.
+    monkeypatch.setitem(FAMILY_READS, ("isam_arp_relay", "config"),
+                        dict(FAMILY_READS[("isam_arp_relay", "config")], lists_silent=False))
+    assert family_read_for("isam_arp_relay", "config", ["x%d" % n for n in range(10)]) is None
+
+
+
+@pytest.mark.parametrize("resource", ["pppoel2_statistics", "isam_arp_relay", "ntp_onts"])
+def test_spinner_residue_or_a_foreign_line_never_turns_an_instance_absent(resource):
+    entry = FAMILY_READS[(resource, "config")]
+    on = "1/1/5/10/1" if resource == "ntp_onts" else "vlan-port:1/1/5/10/1/1/1:10"
+    line = "%s %s" % (entry["prefix"], on)
+    # spinner residue: removed, the instance is named (present or unverified, never absent)
+    returned, absent, unverified = classify("-\\|/ %s\n%s\n" % (line, END), entry, [on], set())
+    assert on not in absent and on in unverified
+    # an unrecognised line (mangled): the reply is not understood, nothing is absent
+    other = "1/1/5/10/2" if resource == "ntp_onts" else "vlan-port:1/1/5/10/1/1/1:20"
+    returned, absent, unverified = classify("garbled %s\n%s\n" % (line, END), entry, [on, other], set())
+    assert absent == [] and set(unverified) == {on, other}
+
+
+def test_the_echo_of_the_command_and_header_lines_are_understood():
+    entry = FAMILY_READS[("ntp_onts", "config")]
+    reply = "%s\necho \"x\"\n%s\n" % (entry["command"], END)
+    assert classify(reply, entry, ["1/1/1/1/1"], set()) == ([], ["1/1/1/1/1"], [])
+    wrapped = entry["command"][:20] + "\n" + entry["command"][20:] + "\n" + END
+    assert classify(wrapped, entry, ["1/1/1/1/1"], set()) == ([], ["1/1/1/1/1"], [])
+
+
+
+def test_spinner_frames_after_the_echo_are_understood():
+    entry = FAMILY_READS[("interfaces", "config")]
+    reply = "%s-\\|/-\\|/ \nconfigure interface port xdsl-line:1/1/3/1 admin-up\n%s\n" % (entry["command"], END)
+    assert family_reads.understood(reply, entry)
+    assert not family_reads.understood(reply.replace("-\\|/-\\|/ ", "-garbage"), entry)
