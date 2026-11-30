@@ -15,6 +15,7 @@
   ONT interface command only, which `isam_equipment_onts` follows): a combined
   `lpt-mode disabled admin-state down` was applied as a whole on the lab UNI.
 
+## 1.3.0
 
 ### Write verification: is the configuration read back what was asked for?
 
