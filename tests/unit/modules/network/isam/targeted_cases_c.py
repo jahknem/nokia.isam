@@ -12,7 +12,7 @@ def case(module, config, lines, sibling_config, sibling, marker, sibling_marker,
     return built
 
 
-_IPV6_SLOT = re.compile(r"^info configure ipv6-antispoofing slot(?: (\S+))?$")
+_IPV6_SLOT = re.compile(r"^info configure ipv6-antispoofing slot(?: (\S+) detail)?$")
 
 
 def ipv6_antispoofing_answer(command, lines):

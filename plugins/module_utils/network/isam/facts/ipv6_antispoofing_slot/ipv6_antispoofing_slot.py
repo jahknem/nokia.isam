@@ -20,9 +20,13 @@ class Isam_ipv6_antispoofing_slotFacts(object):
         """The whole resource, or only the slots named in config (targeted gathering).
 
         Both read the hierarchical output (no flat), which _flatten_config understands.
+        The targeted read adds detail: a slot with only defaults ('bit-len' 64) prints just
+        the header without it, so its presence could not be told from its absence
+        (ISAM-HOST-01 2026-11-30: header only plain, 'slot 1/1/3' / 'no bit-len # value=64'
+        with detail; the whole flat detail read lists every LT slot).
         """
         return get_targeted_config(self._module, connection, "isam_ipv6_antispoofing_slot", "info configure ipv6-antispoofing slot", {
-            "config": "info configure ipv6-antispoofing slot %s",
+            "config": "info configure ipv6-antispoofing slot %s detail",
         })
 
     def populate_facts(self, connection, ansible_facts, data=None):
