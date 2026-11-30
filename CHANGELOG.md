@@ -16,6 +16,23 @@ gaps); ONT refresh
 See the upgrade note under "One registry of family reads" for discovery results recorded
 before this release.
 
+### Parsing: linear in the reply length
+
+- Every family's parse went through netcommon's `NetworkTemplate.parse()`, which merges
+  each parsed line into the whole result with `dict_merge` and so deep-copies the result
+  once per line (quadratic), and compiled every result template again per line. The
+  collection's `NetworkTemplate` (`module_utils/network/isam/utils/network_template.py`)
+  merges in place with exactly `dict_merge`'s rules and compiles each template once; all
+  templates use it.
+- `isam_interfaces` on a whole `info configure interface port detail flat` reply of
+  ISAM-HOST-01 (7648 lines): 216.6 s to 12.3 s of CPU; in a card refresh that was about
+  300 s after the read. Lab captures: `isam_pon_interfaces` detail 7.1 s to 0.5 s,
+  `isam_xdsl_lines` 6.7 s to 1.2 s.
+- Same results: every resource module parsing both lab captures, and `isam_interfaces`
+  the ISAM-HOST-01 reply (87 combinations, 60 non-empty), gives output identical to
+  netcommon's parse; unit tests compare `merge_into` with `dict_merge` on random nested
+  data (results and exceptions) and the compiled templates with netcommon's.
+
 ### Fix: `deleted` with named fields reset more than the named fields
 
 Found by the caller's render with the real collection, before anything was written. The
