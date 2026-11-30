@@ -43,6 +43,33 @@ def _without_defaults(entry, keep=()):
     return out
 
 
+def _has_values(value):
+    """Whether value holds anything but None (recursively; Ansible's unset options)."""
+    if isinstance(value, dict):
+        return any(_has_values(item) for item in value.values())
+    if isinstance(value, list):
+        return bool(value)
+    return value is not None
+
+
+def _without_named(have, named):
+    """have without the fields named (not None) in named; a named nested section loses
+    only its named fields, and is dropped when nothing is left or it was given empty."""
+    out = dict(have)
+    for key, value in named.items():
+        if key == "name" or key not in out or value is None:
+            continue
+        if isinstance(value, dict) and isinstance(out[key], dict) and _has_values(value):
+            rest = _without_named(out[key], value)
+            if rest:
+                out[key] = rest
+            else:
+                out.pop(key)
+        else:
+            out.pop(key)
+    return out
+
+
 class Pon_interfaces(IsamResourceModule):
     """The isam_pon_interfaces config class."""
 
@@ -131,15 +158,16 @@ class Pon_interfaces(IsamResourceModule):
             wantd = dict_merge(haved, wantd)
 
         if self.state == "deleted":
-            # PON interfaces are hardware resources, not removable objects.
-            # Do not turn an identity-only request into a full reset.
+            # PON interfaces are hardware resources, not removable objects: an entry with
+            # its name alone changes nothing, and named fields reset only themselves (the
+            # state contract). Without config every PON is reset.
             requested = self._module.params.get("config") or []
-            if requested and all(
-                not any(value is not None for key, value in entry.items() if key != "name")
-                for entry in requested
-            ):
+            if requested:
+                for entry in requested:
+                    have = haved.get(entry["name"])
+                    if have and any(value is not None for key, value in entry.items() if key != "name"):
+                        self._compare(want=_without_named(have, entry), have=have)
                 return
-            haved = {k: v for k, v in iteritems(haved) if k in wantd or not wantd}
             wantd = {}
 
         if self.state in ["overridden", "deleted"]:

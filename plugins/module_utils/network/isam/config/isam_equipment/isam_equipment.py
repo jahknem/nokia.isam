@@ -25,6 +25,11 @@ for _section, _field, _cli, _default in EQUIPMENT_VALUE_FIELDS:
 _DEFAULTS.setdefault("shelves", {})["description"] = ""
 
 
+def _named_fields(entry):
+    """The fields given a value in a requested entry (the identity excepted)."""
+    return set(field for field, value in iteritems(entry or {}) if field != "id" and value is not None)
+
+
 class Isam_equipment(IsamResourceModule):
     """The isam_equipment config class."""
 
@@ -76,6 +81,9 @@ class Isam_equipment(IsamResourceModule):
                 continue
             wantd = self._index_by_id(want.get(section, []))
             haved = self._index_by_id(have.get(section, []))
+            # deleted: the fields named per entry, taken before defaults are stripped (a
+            # named field whose value is the default must still count as named)
+            named = dict((key, _named_fields(entry)) for key, entry in iteritems(wantd))
 
             if self.state == "merged":
                 wantd = dict_merge(haved, wantd)
@@ -84,10 +92,18 @@ class Isam_equipment(IsamResourceModule):
                 haved = dict((k, self._strip_defaults(section, v)) for k, v in iteritems(haved))
 
             if self.state == "deleted":
-                haved = {k: v for k, v in iteritems(haved) if k in wantd or not wantd}
-                wantd = {}
+                # an entry named by its identity alone is reset/unplanned; named fields reset
+                # only themselves (naming capab_profile must not unplan the slot)
+                for key, entry in iteritems(haved):
+                    if wantd and key not in wantd:
+                        continue
+                    fields = named.get(key) or set()
+                    keep = dict((field, value) for field, value in iteritems(entry) if field not in fields) \
+                        if fields else {}
+                    self._compare_planned(keep, entry, section, parsers)
+                continue
 
-            if self.state in ["overridden", "deleted"]:
+            if self.state == "overridden":
                 for key, entry in iteritems(haved):
                     if key not in wantd:
                         self._compare_planned({}, entry, section, parsers)
@@ -109,7 +125,10 @@ class Isam_equipment(IsamResourceModule):
             if self.state == "merged":
                 wantd = dict_merge(haved, wantd)
             if self.state == "deleted":
-                self._compare_entry({}, haved, parsers)
+                fields = _named_fields(wantd)
+                keep = dict((field, value) for field, value in iteritems(haved) if field not in fields) \
+                    if fields else {}
+                self._compare_entry(keep, haved, parsers)
             elif self.state == "overridden" and not wantd:
                 self._compare_entry({}, haved, parsers)
             else:
