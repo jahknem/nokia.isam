@@ -1,6 +1,18 @@
 # Changelog
 
-## Unreleased
+## 1.2.0
+
+Faster refresh and topology reads, two additive options, and three read fixes. New
+options: `sections` (`isam_equipment`, `isam_read`, `equipment_onts`; read only the named
+sections, `gather_subset` style) and `enumeration` (`isam_refresh`,
+`isam_topology_discovery`; default `source` leaves results unchanged, `auto`/`probed`
+opt in). Fixes: enabled PPPoE L2 statistics were read as absent; ONTs of a PON from the
+status table; ACU slot identity. Live, read-only on ISAM-HOST-01 (1281 ONTs): card refresh
+`lt:1/1/3` with `enumeration: auto` 1455 s (before the family reads) to 1040 s, with
+identical results (5961 sections, 615 discovery requests, 1222 objects); ONT refresh
+45 s to 10.7 s.
+See the upgrade note under "One registry of family reads" for discovery results recorded
+before this release.
 
 ### Topology: an ONT's slots read slot by slot
 
