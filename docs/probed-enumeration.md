@@ -117,7 +117,7 @@ probe. The probe gets its own reader:
   per-request `planned_type`, or reads `info configure equipment slot <card> flat detail`
   itself (one read, about 0.1 s). Without a planned type, the whole source is used.
 - **ONT slot → UNI:** the slot line. In a refresh, the ont → ont_slot read
-  (`info configure equipment ont slot flat`) is already in the per-run `sources` cache.
+  (`info configure equipment ont slot flat detail`) is already in the per-run `sources` cache.
   The expander parses the line from there instead of keeping only the identity. In a
   standalone call, the slot-line probe above is used (about 0.1 s). A slot line that is
   missing (`instance does not exist`), unreadable or without a data port count means no
@@ -229,7 +229,7 @@ To keep this visible:
 | GPON card → 16 PONs | 68 s | about 4 s |
 
 These are relations, not whole refreshes. An ONT refresh still pays about 10 s for
-ont → ont_slot (`info configure equipment ont slot flat`). A card refresh still reads
+ont → ont_slot (`info configure equipment ont slot flat detail`). A card refresh still reads
 cages (`info configure interface cage flat`, 0.6 s) and transceivers
 (`show equipment transceiver-inventory`, 6.9 s). An xDSL or Ethernet card refresh still
 reads `show interface stack` for the bridge ports of bare line and LAG addresses (69 s on
