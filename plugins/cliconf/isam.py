@@ -357,10 +357,13 @@ class Cliconf(CliconfBase):
         :return: capability as json string
         """
 
+        # Without device commands: netcommon asks for the capabilities whenever a module opens
+        # its connection (get_resource_connection), and nothing reads device_info from them.
+        # The full device_info (three show commands) stays available through get_device_info().
         result = {
             'rpc': self.get_isam_rpc(),
             'network_api': 'cliconf',
-            'device_info': self.get_device_info(),
+            'device_info': self._device_info or {'network_os': 'isam', 'network_os_platform': 'Nokia 7330'},
             'device_operations': self.get_device_operations(),
             'format': ["flat", "text"],
             'diff_match': [],
