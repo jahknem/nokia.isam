@@ -130,6 +130,7 @@ refresh:
         - A drift means the rule is wrong for this device; probing that type is then not trustworthy.
       type: list
       returned: when a whole-source read disagreed with a rule
+      version_added: "1.2.0"
     not_applicable:
       description: Sections and child kinds the card-type rules exclude, with the reason.
       type: list
