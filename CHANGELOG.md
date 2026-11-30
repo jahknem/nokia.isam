@@ -2,19 +2,39 @@
 
 ## 1.2.0
 
-Faster refresh and topology reads, two additive options, three read fixes and three
-write fixes found by the caller's render (see the first section). New
-options: `sections` (`isam_equipment`, `isam_read`, `equipment_onts`; read only the named
-sections, `gather_subset` style) and `enumeration` (`isam_refresh`,
-`isam_topology_discovery`; default `source` leaves results unchanged, `auto`/`probed`
-opt in). Fixes: enabled PPPoE L2 statistics were read as absent; ONTs of a PON from the
-status table; ACU slot identity. Live, read-only on ISAM-HOST-01 (1281 ONTs): card refresh
-`lt:1/1/3` with `enumeration: auto` 1455 s (before the family reads) to 1040 s, with
-identical results (5961 sections, 615 discovery requests, 1222 objects, the same 578
-gaps); ONT refresh
-45 s to 10.7 s.
-See the upgrade note under "One registry of family reads" for discovery results recorded
-before this release.
+Faster refresh, topology reads and parsing, two additive options, and fixes found by
+live reads and by the caller's render. New options: `sections` (`isam_equipment`,
+`isam_read`, `equipment_onts`; read only the named sections, `gather_subset` style) and
+`enumeration` (`isam_refresh`, `isam_topology_discovery`; default `source` leaves results
+unchanged, `auto`/`probed` opt in). Write fixes: `deleted` with named fields on PON
+interfaces and equipment slots reset more than those fields (a card could be unplanned);
+`user` on a PON port is refused. Read fixes: enabled PPPoE L2 statistics read as absent;
+ONTs of a PON from the status table; ACU slot identity; IPv6 antispoofing slots with only
+defaults. Parsing is linear in the reply length (same results).
+
+Live, read-only on ISAM-HOST-01 (1281 ONTs): card refresh `lt:1/1/3` with
+`enumeration: auto` 1455 s (before the family reads) to 667 s, with identical results
+(5961 sections, 615 discovery requests, 1222 objects) apart from the antispoofing slot,
+now present instead of a gap; the remaining 577 gaps are the unobservable DHCP-relay
+statistics. ONT refresh 45 s to 10.7 s. See the upgrade note under "One registry of
+family reads" for discovery results recorded before this release.
+
+### Parsing: linear in the reply length
+
+- Every family's parse went through netcommon's `NetworkTemplate.parse()`, which merges
+  each parsed line into the whole result with `dict_merge` and so deep-copies the result
+  once per line (quadratic), and compiled every result template again per line. The
+  collection's `NetworkTemplate` (`module_utils/network/isam/utils/network_template.py`)
+  merges in place with exactly `dict_merge`'s rules and compiles each template once; all
+  templates use it.
+- `isam_interfaces` on a whole `info configure interface port detail flat` reply of
+  ISAM-HOST-01 (7648 lines): 216.6 s to 12.3 s of CPU; in a card refresh that was about
+  300 s after the read. Lab captures: `isam_pon_interfaces` detail 7.1 s to 0.5 s,
+  `isam_xdsl_lines` 6.7 s to 1.2 s.
+- Same results: every resource module parsing both lab captures, and `isam_interfaces`
+  the ISAM-HOST-01 reply (87 combinations, 60 non-empty), gives output identical to
+  netcommon's parse; unit tests compare `merge_into` with `dict_merge` on random nested
+  data (results and exceptions) and the compiled templates with netcommon's.
 
 ### Fix: another network VLAN for a VLAN on a bridge port
 
