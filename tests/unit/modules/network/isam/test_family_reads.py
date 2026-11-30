@@ -262,3 +262,11 @@ def test_the_echo_of_the_command_and_header_lines_are_understood():
     assert classify(reply, entry, ["1/1/1/1/1"], set()) == ([], ["1/1/1/1/1"], [])
     wrapped = entry["command"][:20] + "\n" + entry["command"][20:] + "\n" + END
     assert classify(wrapped, entry, ["1/1/1/1/1"], set()) == ([], ["1/1/1/1/1"], [])
+
+
+
+def test_spinner_frames_after_the_echo_are_understood():
+    entry = FAMILY_READS[("interfaces", "config")]
+    reply = "%s-\\|/-\\|/ \nconfigure interface port xdsl-line:1/1/3/1 admin-up\n%s\n" % (entry["command"], END)
+    assert family_reads.understood(reply, entry)
+    assert not family_reads.understood(reply.replace("-\\|/-\\|/ ", "-garbage"), entry)

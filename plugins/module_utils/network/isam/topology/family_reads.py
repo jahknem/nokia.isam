@@ -168,6 +168,9 @@ def complete(reply):
     return bool(lines) and bool(_TERMINATOR.fullmatch(lines[-1]))
 
 
+_ECHO_SPINNER = re.compile(r"[-\\|/]+\s*$")
+
+
 def understood(reply, entry):
     """Whether every line of a family reply is the echo, a header or delimiter line, or a line
     of the family (entry prefix): a mangled line must never let an instance pass as absent."""
@@ -176,10 +179,12 @@ def understood(reply, entry):
     lines = without_trailing_alarms(lines)
     joined = ""
     while lines:  # the echoed command, possibly wrapped at the terminal width
-        candidate = (joined + lines[0]).strip()
+        # The device draws its spinner right after the echo, on the same line ('... flat-\\|/').
+        candidate = _ECHO_SPINNER.sub("", joined + lines[0]).strip()
         if candidate and command.startswith(candidate):
-            joined += lines.pop(0)
-            if joined.strip() == command:
+            joined = candidate
+            lines.pop(0)
+            if joined == command:
                 break
         else:
             break
