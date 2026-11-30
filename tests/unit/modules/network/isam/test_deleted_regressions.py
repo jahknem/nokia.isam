@@ -484,3 +484,22 @@ def test_interfaces_refuse_a_user_on_a_pon_port(monkeypatch, state):
     other = run_module(monkeypatch, "isam_interfaces",
                        {"state": state, "config": [{"name": "xdsl-line:1/1/3/1", "user": "TEST-3"}]}, "")
     assert not other.get("failed"), other
+
+
+# The reply shape of a slot with only defaults (ISAM-HOST-01 2026-11-30, slot numbers only).
+IPV6_DEFAULT_SLOT_DETAIL = ("configure ipv6-antispoofing\n#" + "-" * 79 + "\necho \"ipv6-antispoofing\"\n#" + "-" * 79 +
+                            "\nslot 1/1/3\n  no bit-len # value=64\nexit\n#" + "-" * 79 + "\n")
+IPV6_HEADER_ONLY = "configure ipv6-antispoofing\n#" + "-" * 79 + "\necho \"ipv6-antispoofing\"\n#" + "-" * 79 + "\n"
+
+
+def test_ipv6_antispoofing_targeted_read_proves_a_slot_with_only_defaults(monkeypatch):
+    def device(command):
+        if command == "info configure ipv6-antispoofing slot 1/1/3 detail":
+            return IPV6_DEFAULT_SLOT_DETAIL
+        if command == "info configure ipv6-antispoofing slot 1/1/3":
+            return IPV6_HEADER_ONLY  # what the device prints without detail
+        raise AssertionError(command)
+    result = run_module(monkeypatch, "isam_ipv6_antispoofing_slot", {"state": "gathered", "config": [{"name": "1/1/3"}]}, device)
+    assert result["_sent"] == ["info configure ipv6-antispoofing slot 1/1/3 detail"]
+    assert result["gathered"] == [{"name": "1/1/3", "bit_len": 64}]
+    assert [o["existence"] for o in result["read_outcomes"]["outcomes"]] == ["present"], result["read_outcomes"]
