@@ -30,7 +30,7 @@ for nodes made of uniform clauses; nodes with irregular grammar keep explicit ne
 from collections import namedtuple
 from copy import deepcopy
 
-from ansible_collections.ansible.netcommon.plugins.module_utils.network.common.rm_base.network_template import (
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.utils.network_template import (
     NetworkTemplate,
 )
 from ansible_collections.ansible.netcommon.plugins.module_utils.network.common.utils import remove_empties
