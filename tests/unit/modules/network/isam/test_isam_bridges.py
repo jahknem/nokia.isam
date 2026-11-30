@@ -622,3 +622,15 @@ def test_a_set_tpid_is_reported_not_turned_into_a_field(monkeypatch):
     (port,) = result["parsed"]["port"]
     assert not [key for key in port if "tpid" in key], port
     assert any("vlan-tpid1 sets a TPID" in warning for warning in result["_warnings"]), result["_warnings"]
+
+
+def test_a_vlan_moved_to_another_l2fwder_warns_that_its_vlan_port_configuration_goes(monkeypatch):
+    text = ("configure bridge port 1/1/5/11/1/1/1 vlan-id 99\nconfigure bridge port 1/1/5/11/1/1/1 pvid 99\n"
+            "configure bridge port 1/1/5/11/1/1/1 vlan-id 20 tag single-tagged l2fwder-vlan 720 vlan-scope local\n")
+    config = {"port": [{"port": "1/1/5/11/1/1/1", "vlan_id": [{"id": "20", "l2fwder_vlan": "721"}]}]}
+    result = run_module(monkeypatch, "isam_bridges", {"state": "merged", "config": config}, text)
+    assert "configure bridge port 1/1/5/11/1/1/1 no vlan-id 20" in result["commands"]
+    assert any("VLAN 20 leaves and joins" in w and "not recreated" in w for w in result["_warnings"]), result["_warnings"]
+    same = run_module(monkeypatch, "isam_bridges", {"state": "merged", "config": {"port": [
+        {"port": "1/1/5/11/1/1/1", "vlan_id": [{"id": "20", "l2fwder_vlan": "720"}]}]}}, text)
+    assert not [w for w in same["_warnings"] if "leaves and joins" in w]

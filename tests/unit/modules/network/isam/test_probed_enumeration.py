@@ -207,7 +207,7 @@ def test_a_whole_source_already_read_this_run_is_reused_not_probed():
 
 
 def test_the_slot_line_comes_from_the_run_or_a_slot_probe_and_never_in_source_mode():
-    node = "info configure equipment ont slot flat"
+    node = "info configure equipment ont slot flat detail"
     line = "configure equipment ont slot %s planned-card-type ethernet plndnumdataports 2\n#------" % SLOT
     sources = {node: (line, "ok", "2026-11-29T00:00:00Z")}
     rule_for = source_reads.rule_reader(sources, lambda: Device({}), "source", {})

@@ -74,9 +74,16 @@ def run_module(monkeypatch, module_name, args, device=""):
     monkeypatch.setattr(basic.AnsibleModule, "fail_json", fail_json)
     monkeypatch.setattr(basic.AnsibleModule, "warn", lambda self, msg: warnings.append(msg))
     module = importlib.import_module(MODULES + module_name)
+
+    def resource_connection(module=None, *a, **k):
+        # Like netcommon's: a connection the module already holds is the one used
+        # (isam_refresh puts its run's reply cache there).
+        held = getattr(module, "_connection", None) if module is not None else None
+        return held if held is not None else Connection()
+
     for loaded in tuple(sys.modules.values()):
         if loaded is not None and hasattr(loaded, "get_resource_connection"):
-            monkeypatch.setattr(loaded, "get_resource_connection", lambda *a, **k: Connection())
+            monkeypatch.setattr(loaded, "get_resource_connection", resource_connection)
     set_module_args(dict(args, _ansible_check_mode=True), True)
     with pytest.raises(AnsibleExitJson) as raised:
         module.main()

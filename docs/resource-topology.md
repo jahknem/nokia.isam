@@ -146,7 +146,7 @@ prove that no alternative scoped syntax exists on any ISAM platform/firmware.
 | Relation | Enumeration command | `read_scope` |
 | --- | --- | --- |
 | PON → ONT | `show equipment ont status pon <pon>` (up to `SCOPED_MAX_PARENTS` parents), else `show equipment ont status pon` | `scoped` / `device` |
-| ONT → ONT slot | `info configure equipment ont slot flat` | `family` |
+| ONT → ONT slot | `info configure equipment ont slot flat detail` (also the `equipment_onts.slots` family read) | `family` |
 | ONT slot → UNI | `info configure ethernet ont flat` | `family` |
 | Card → PON / xDSL line / Ethernet port / bonding group / LAG | `show interface port` | `device` |
 | Card → cage | `info configure interface cage flat` | `family` |

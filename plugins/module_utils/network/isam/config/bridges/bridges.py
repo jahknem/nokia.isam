@@ -252,6 +252,10 @@ class Bridges(IsamResourceModule):
                 "Set another PVID first." % (port_name, vid)
             )
         self.commands.append("configure bridge port %s no vlan-id %s" % (port_name, vid))
+        self._module.warn(
+            "bridge port %s: VLAN %s leaves and joins the port again for its new L2 forwarder; "
+            "the configuration of its VLAN port (interface, QoS, relays) is not recreated "
+            "by this module" % (port_name, vid))
         return {}
 
     def _normalize_port(self, data):
