@@ -172,3 +172,29 @@ def test_device_info_without_a_recognized_reply_has_no_values_instead_of_failing
     plugin.get = lambda command: "unexpected"
     info = plugin.get_device_info()
     assert info["network_os_model"] is None and info["network_os_version"] is None
+
+
+def test_capabilities_send_no_device_command():
+    """netcommon asks for the capabilities whenever a module opens its connection: no show commands for it."""
+    import json
+    plugin = _cliconf()
+    plugin.get = lambda command, *a, **k: plugin.sent.append(command) or ""
+    caps = json.loads(plugin.get_capabilities())
+    assert plugin.sent == []
+    assert caps["network_api"] == "cliconf"
+    assert caps["device_info"] == {"network_os": "isam", "network_os_platform": "Nokia 7330"}
+
+
+def test_device_info_still_reads_the_device_and_capabilities_reuse_it():
+    import json
+    plugin = _cliconf()
+    replies = {
+        "show equipment slot nt-a": "nt-a        fant-f      yes     no-error   available",
+        "show software-mngt version etsi detail": "isam-release : R6.2.04m",
+    }
+    plugin.get = lambda command, *a, **k: plugin.sent.append(command) or replies[command]
+    info = plugin.get_device_info()
+    assert (info["network_os_model"], info["network_os_version"]) == ("fant-f", "R6.2.04m")
+    assert len(plugin.sent) == 2
+    assert json.loads(plugin.get_capabilities())["device_info"]["network_os_version"] == "R6.2.04m"
+    assert len(plugin.sent) == 2
