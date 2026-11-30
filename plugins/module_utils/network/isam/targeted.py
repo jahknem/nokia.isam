@@ -154,6 +154,11 @@ ABSENCE_POLICY = {
     # ISAM-LAB-01 2026-11-18/19, card 6 PON 1/1/6/2;
     # tests/fixtures/trouble_shooting_pon/isolated-write-r6.2.04m/).
     "trouble_shooting_pon": {"interfaces": "silent"},
+    # statistics on a VLAN port is a switch without attributes: on prints the header only
+    # (targeted read, also with detail), and the whole read prints no line at all; off
+    # answers "instance does not exist" (live write, ISAM-LAB-01 2026-11-30,
+    # vlan-port:1/1/5/10/1/1/1:10 on GPON card lt:1/1/5, restored).
+    "pppoel2_statistics": {"config": "silent"},
 }
 
 

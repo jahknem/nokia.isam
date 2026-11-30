@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Fix: enabled PPPoE L2 statistics were read as absent
+
+- `pppoel2_statistics` is a switch without attributes. With statistics on, a targeted read
+  of the VLAN port prints only the header (also with `detail`), and the whole read prints
+  no line at all. With statistics off, the targeted read answers `instance does not
+  exist`. Live write, ISAM-LAB-01 2026-11-30, restored. The section had no absence
+  policy, so the header-only answer of an *enabled* port was taken as confirmed absence
+  (`isam_read`, targeted gathering, `isam_refresh`). It now has the `silent` policy, like
+  `isam_arp_relay`: header only means present, only the explicit error proves absence.
+- Known limitation, unchanged: the whole read (`info configure pppoel2 statistics flat`)
+  cannot list enabled ports. `isam_pppoel2_statistics` with `state: gathered` and no
+  `config` therefore returns no entries even when some are enabled, and write states
+  compare against that. Name the VLAN ports (`config`) to read them.
+
 ### Refresh: family reads for the ONT families; alarm messages after a reply
 
 - A refresh reads `ani_onts`, `ntp_onts`, `uni_onts`, `l2uni_onts` (both sections),
