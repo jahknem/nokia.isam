@@ -424,3 +424,63 @@ def test_settings_block_deleted_resets_only_named_attributes(monkeypatch):
     everything = deleted()
     assert everything == deleted({})
     assert all(keyword in " ".join(everything) for keyword in ("no pado-timeout", "no pads-timeout", "no max-pad-attempts"))
+
+
+PON_RUNNING = "configure pon interface 1/1/5/16 label TEST-1\nconfigure pon interface 1/1/5/16 admin-state up\n"
+PON_FEC_RUNNING = ("configure pon interface 1/1/5/16 label TEST-1 fec-dn enable\n"
+                   "configure pon interface 1/1/5/16 tc-layer pm-collect pm-enable tca-enable\n"
+                   "configure pon interface 1/1/5/16 admin-state up\n")
+
+
+@pytest.mark.parametrize("running, entry, expected", [
+    # the caller render: 'no label' became 'no label no admin-state'
+    (PON_RUNNING, {"label": "TEST-1"}, ["configure pon interface 1/1/5/16 no label"]),
+    # with fec-dn set, deleting the label bounced the PON and reset fec-dn
+    (PON_FEC_RUNNING, {"label": "TEST-1"}, ["configure pon interface 1/1/5/16 no label"]),
+    (PON_FEC_RUNNING, {"fec_dn": "enable"}, ["configure pon interface 1/1/5/16 admin-state down",
+                                             "configure pon interface 1/1/5/16 no fec-dn",
+                                             "configure pon interface 1/1/5/16 admin-state up"]),
+    (PON_RUNNING, {"admin_state": "up"}, ["configure pon interface 1/1/5/16 no admin-state"]),
+    (PON_FEC_RUNNING, {}, []),
+], ids=["label", "label-with-fec", "fec-bounces", "admin-state", "identity-only"])
+def test_pon_interface_deleted_resets_only_the_named_fields(monkeypatch, running, entry, expected):
+    config = [dict(entry, name="1/1/5/16")]
+    assert run_module(monkeypatch, "isam_pon_interfaces", {"state": "deleted", "config": config}, running)["commands"] == expected
+
+
+def test_pon_interface_deleted_named_nested_field_keeps_its_siblings():
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.config.pon_interfaces.pon_interfaces import (
+        _without_named,
+    )
+    have = {"name": "x", "label": "a", "tc_layer": {"pm_collect": "pm-enable", "tca_enable": True}}
+    assert _without_named(have, {"name": "x", "tc_layer": {"pm_collect": None, "tca_enable": True}}) == \
+        {"name": "x", "label": "a", "tc_layer": {"pm_collect": "pm-enable"}}
+    assert _without_named(have, {"name": "x", "tc_layer": {"pm_collect": None, "tca_enable": None}}) == \
+        {"name": "x", "label": "a"}
+
+
+SLOT_RUNNING = "configure equipment slot lt:1/1/3 planned-type fglt-b capab-profile TEST-2 unlock\n"
+
+
+@pytest.mark.parametrize("entry, expected", [
+    # the caller render: 'no capab-profile' became 'no planned-type' (unplans the card)
+    ({"capab_profile": "TEST-2"}, ["configure equipment slot lt:1/1/3 no capab-profile"]),
+    # a named field with the default value still counts as named
+    ({"capab_profile": "not_applicable"}, ["configure equipment slot lt:1/1/3 no capab-profile"]),
+    ({"unlock": True}, ["configure equipment slot lt:1/1/3 no unlock"]),
+    ({"planned_type": "fglt-b"}, ["configure equipment slot lt:1/1/3 no planned-type"]),
+    ({}, ["configure equipment slot lt:1/1/3 no planned-type"]),
+], ids=["capab-profile", "capab-profile-default", "unlock", "planned-type", "identity-only"])
+def test_equipment_slot_deleted_resets_only_the_named_fields(monkeypatch, entry, expected):
+    config = {"slots": [dict(entry, id="lt:1/1/3")]}
+    assert run_module(monkeypatch, "isam_equipment", {"state": "deleted", "config": config}, SLOT_RUNNING)["commands"] == expected
+
+
+@pytest.mark.parametrize("state", ["merged", "replaced", "rendered"])
+def test_interfaces_refuse_a_user_on_a_pon_port(monkeypatch, state):
+    result = run_module(monkeypatch, "isam_interfaces",
+                        {"state": state, "config": [{"name": "pon:1/1/5/16", "user": "TEST-3"}]}, "")
+    assert result.get("failed") and "PON port" in result["msg"], result
+    other = run_module(monkeypatch, "isam_interfaces",
+                       {"state": state, "config": [{"name": "xdsl-line:1/1/3/1", "user": "TEST-3"}]}, "")
+    assert not other.get("failed"), other

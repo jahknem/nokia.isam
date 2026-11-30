@@ -2,7 +2,8 @@
 
 ## 1.2.0
 
-Faster refresh and topology reads, two additive options, and three read fixes. New
+Faster refresh and topology reads, two additive options, three read fixes and three
+write fixes found by the caller's render (see the first section). New
 options: `sections` (`isam_equipment`, `isam_read`, `equipment_onts`; read only the named
 sections, `gather_subset` style) and `enumeration` (`isam_refresh`,
 `isam_topology_discovery`; default `source` leaves results unchanged, `auto`/`probed`
@@ -14,6 +15,25 @@ gaps); ONT refresh
 45 s to 10.7 s.
 See the upgrade note under "One registry of family reads" for discovery results recorded
 before this release.
+
+### Fix: `deleted` with named fields reset more than the named fields
+
+Found by the caller's render with the real collection, before anything was written. The
+state contract says that with `deleted`, named attributes reset only themselves; two
+families reset the whole entry instead.
+- `isam_pon_interfaces`: deleting `label` gave `no label no admin-state`; with `fec-dn`
+  set it also took the PON down, reset `fec-dn` and brought it up again. Now only the named
+  fields are reset (a named nested field keeps its siblings). A named restricted field
+  (`fec_dn`, `closest_ont`, `diff_reach`, `auth_method`) still bounces the PON through
+  admin-state down/up, as the device requires. A name alone still changes nothing; no
+  config still resets every PON.
+- `isam_equipment` slots, shelves, appliques and the other list sections: any named field
+  (e.g. `capab_profile`) gave `no planned-type`, which unplans the card. Now only the named
+  fields are reset; `planned_type` or the identity alone still unplans. The named fields
+  are taken before defaults are stripped, so a named default value still counts.
+- `isam_interfaces`: `user` on a `pon:` port fails before any command (the device answers
+  "it is not possible to configure a name on this interface"); the ONT's `desc1` is the
+  place for it.
 
 ### Topology: an ONT's slots read slot by slot
 

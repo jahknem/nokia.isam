@@ -92,6 +92,13 @@ class Interfaces(IsamResourceModule):
             for target, have in deleted_targets(wantd, haved, ("name", "id")):
                 self._compare(want=target, have=have)
             return
+        # The device refuses a name on a PON port ("it is not possible to configure a name
+        # on this interface"; the caller check against a production FX MSAN, 2026-11-30).
+        refused = sorted(k for k, v in iteritems(wantd)
+                         if str(v.get("name") or k).startswith("pon:") and v.get("user") is not None)
+        if refused:
+            self._module.fail_json(msg="The device takes no user (name) on a PON port: %s. Set the ONT's desc1 "
+                                       "(isam_equipment_onts) instead." % ", ".join(refused))
         for k, v in iteritems(dict(wantd)):
             if self.state == "rendered":
                 keep = DEFAULT_OFF_FLAGS
