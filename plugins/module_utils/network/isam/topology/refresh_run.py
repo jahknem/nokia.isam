@@ -50,6 +50,49 @@ class RefreshNotConverged(Exception):
     """Discovery or reference rounds still asked for more after MAX_ROUNDS."""
 
 
+# Scoped discovery sources whose command is, verbatim, the targeted read of a configuration
+# section the run reads for every child found ('info configure bridge port <UNI> flat
+# detail': the UNI's bridge port and that bridge port's VLAN ports, and the bridges.port
+# section of the bridge port; a test keeps the commands equal). With the run's reply cache
+# (RunReads) the configuration read gets the discovery reply, so the scoped reads cost
+# nothing extra: a card's bridge and VLAN ports come from them instead of the device-wide
+# 'show interface stack' (69 s on ISAM-HOST-01, against 149 bridge-port reads the card's
+# configuration reads make anyway).
+REPEATED_SCOPED = {
+    ("uni", "bridge_port"): "bridges.port",
+    ("bridge_port", "vlan_port"): "bridges.port",
+}
+
+
+def repeated_scoped(sections):
+    """The REPEATED_SCOPED pairs whose configuration section this refresh reads."""
+    wanted = refresh.wanted_sections(sections)
+    return frozenset(pair for pair, section in REPEATED_SCOPED.items() if wanted is None or section in wanted)
+
+
+class RunReads(object):
+    """The run's connection with one reply per read command: a command already answered in
+    this run is answered from the run (discovery and configuration reads share the device's
+    replies, like the discovery sources always did). Only successful replies of
+    'info ...'/'show ...' commands are kept; an error reply is read again when asked again.
+    The freshness window of a refresh is the run (module docstring), so a reply from earlier
+    in the run is as fresh as the run."""
+
+    def __init__(self, connection):
+        self._connection = connection
+        self._replies = {}
+
+    def get(self, command, *args, **kwargs):
+        if args or kwargs or not isinstance(command, str) or not command.startswith(("info ", "show ")):
+            return self._connection.get(command, *args, **kwargs)
+        if command not in self._replies:
+            self._replies[command] = self._connection.get(command)
+        return self._replies[command]
+
+    def __getattr__(self, name):
+        return getattr(self._connection, name)
+
+
 def _utc(seconds):
     """ISO-8601 UTC with "Z", the form discovery timestamps use."""
     return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -142,14 +185,22 @@ def run(module, root, sections=None, allow_broad_read=False, data=False, enumera
     refresh.wanted_sections(sections)  # unknown names fail before any read
     _validate_parent(*root)  # so does an invalid root (UnknownIdentity)
     started = time.time()
-    connections = []
+    # The reads (isam_read's path, which takes module._connection) and the discovery sources
+    # share one connection and its replies (RunReads).
+    own = getattr(module, "_connection", None) or get_resource_connection(module)
+    shared = RunReads(own)
+    module._connection = shared
+    try:
+        return _run(module, root, sections, data, enumeration, started, shared, allow_broad_read)
+    finally:
+        module._connection = own
 
+
+def _run(module, root, sections, data, enumeration, started, shared, allow_broad_read):
     def connection():
-        # The reads (isam_read's path) and the discovery sources share one connection.
-        if not connections:
-            connections.append(getattr(module, "_connection", None) or get_resource_connection(module))
-        return connections[0]
+        return shared
 
+    repeated = repeated_scoped(sections)
     sources = {}
     context_results, _status = read_all(module, refresh.context_reads(root))
     context = refresh.context_from(context_results)
@@ -158,14 +209,14 @@ def run(module, root, sections=None, allow_broad_read=False, data=False, enumera
                            context.get("cards") if context.get("read") else {})
     discovery, rounds, probes = [], 0, 0
     while True:
-        requests, _unimplemented = refresh.discovery_requests(root, discovery, context, sections)
+        requests, _unimplemented = refresh.discovery_requests(root, discovery, context, sections, repeated)
         if not requests:
             break
         rounds += 1
         if rounds > MAX_ROUNDS:
             raise RefreshNotConverged("discovery did not converge in %d rounds" % MAX_ROUNDS)
         triples = [(r["kind"], r["identity"], r["child_kind"]) for r in requests]
-        scoped, rules, probed = plan_round(triples, sources, enumeration, rule_for)
+        scoped, rules, probed = plan_round(triples, sources, enumeration, rule_for, repeated)
         for request in requests:
             key = _key((request["kind"], request["identity"], request["child_kind"]))
             prepared = prepare(request["kind"], request["identity"], request["child_kind"], scoped,

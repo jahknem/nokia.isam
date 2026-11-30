@@ -11,6 +11,21 @@
   e.g. the caller's local plan render and its argspec export in the EE image. The import now
   falls back to `Template`. Found before any rollout of 1.2.0.
 
+### Refresh: bridge and VLAN ports from the bridge-port reads the refresh makes anyway
+
+- `isam_refresh` keeps one reply per read command for its run (discovery and
+  configuration reads share them, as discovery sources always did; only successful
+  `info`/`show` replies). A UNI's bridge port and its VLAN ports come from
+  `info configure bridge port <UNI> flat detail`, which is also the `bridges.port` read of
+  that bridge port. When the refresh reads `bridges.port`, these scoped reads cost nothing
+  extra and are used for up to 256 UNIs per round (a UNI without a bridge port still costs
+  its read), instead of the device-wide `show interface stack` (69 s on ISAM-HOST-01) above
+  32 UNIs. Without `bridges.port` (a partial refresh) and above 256 UNIs the choice is
+  unchanged.
+- Live, read-only on ISAM-HOST-01 (production EE): card refresh `lt:1/1/3` 498 s to 423 s;
+  all 615 discovery relations have the same children, results identical. `stats.source_reads`
+  now counts the scoped reads (37 to 185).
+
 ### Reads: no fixed wait after each reply
 
 - network_cli waits `persistent_buffer_read_timeout` (default 0.1 s) after every

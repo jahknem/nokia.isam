@@ -313,7 +313,7 @@ def _traversed_kinds(root_kind, wanted):
     return {kind for kind in below if kind in targets or targets & set(descendants(kind))}
 
 
-def discovery_requests(root, discovery_results, context=None, sections=None):
+def discovery_requests(root, discovery_results, context=None, sections=None, repeated=()):
     """Enumerations still needed for the objects known so far.
 
     Returns (requests, unimplemented): requests are {"kind", "identity",
@@ -321,7 +321,8 @@ def discovery_requests(root, discovery_results, context=None, sections=None):
     unimplemented (a capability gap, never an empty child list). A child kind the
     card-type rules exclude is neither (see not_applicable()). With ``sections``
     (a partial refresh) only the kinds those sections configure, and the kinds on
-    the way down to them, are enumerated.
+    the way down to them, are enumerated. ``repeated``: as for source_reads.scoped_allowed
+    (the caller's plan must use the same).
     """
     from .source_reads import scoped_allowed
 
@@ -344,7 +345,7 @@ def discovery_requests(root, discovery_results, context=None, sections=None):
                              "read_scope": adapter.get("read_scope"),
                              "evidence": evidence_for(kind, child_kind, identity)})
     # Report the source a round actually uses (refresh_run decides scoped per round).
-    if not scoped_allowed([(r["kind"], r["identity"], r["child_kind"]) for r in requests]):
+    if not scoped_allowed([(r["kind"], r["identity"], r["child_kind"]) for r in requests], repeated):
         for request in requests:
             if request["read_scope"] == "scoped":
                 request["read_scope"] = adapter_for(request["kind"], request["child_kind"]).get("read_scope")
