@@ -31,11 +31,21 @@ except ImportError:  # pragma: no cover - Python 2
 from ansible_collections.ansible.netcommon.plugins.module_utils.network.common.rm_base.network_template import (
     NetworkTemplate as _NetcommonNetworkTemplate,
 )
+from ansible_collections.ansible.netcommon.plugins.module_utils.network.common import utils as netcommon_utils
 from ansible_collections.ansible.netcommon.plugins.module_utils.network.common.utils import (
-    JinjaTemplate,
     dict_merge,
     sort_list,
 )
+
+
+def jinja_template_class(utils):
+    """netcommon's template class: 'JinjaTemplate', or 'Template' before the rename
+    (netcommon 8.2.0, bundled with the ansible package, which code importing the
+    collection directly rather than through ansible-playbook can resolve to)."""
+    return getattr(utils, "JinjaTemplate", None) or utils.Template
+
+
+JinjaTemplate = jinja_template_class(netcommon_utils)
 
 try:
     from jinja2.exceptions import UndefinedError
@@ -81,7 +91,7 @@ def merge_into(base, other):
     return base
 
 
-class CompiledJinjaTemplate(JinjaTemplate):
+class CompiledJinjaTemplate(JinjaTemplate):  # type: ignore[valid-type,misc]  # chosen at import (8.2.0 fallback)
     """netcommon's JinjaTemplate with each template string compiled once."""
 
     def __init__(self):

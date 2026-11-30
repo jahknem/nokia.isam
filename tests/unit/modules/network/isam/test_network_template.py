@@ -165,3 +165,24 @@ def test_parse_leaves_the_parser_results_unchanged_and_shares_like_netcommon():
     assert template.PARSERS == pristine
     assert _norm(ours) == _norm(NetcommonNetworkTemplate(lines=lines, tmplt=_SharedTemplate()).parse())
     assert sorted(ours["scopes"]["a"]["members"]) == ["w", "x", "y"]
+
+
+
+def test_the_template_class_falls_back_to_netcommon_before_the_jinja_template_rename():
+    """The ansible package bundles netcommon 8.2.0, which has only 'Template'; Python code
+    that imports the collection directly (the caller's local render, tools) can resolve to it."""
+    from types import SimpleNamespace
+
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.utils.network_template import (
+        jinja_template_class,
+    )
+
+    class Legacy(object):
+        pass
+
+    class Renamed(object):
+        pass
+
+    assert jinja_template_class(SimpleNamespace(Template=Legacy)) is Legacy
+    assert jinja_template_class(SimpleNamespace(JinjaTemplate=Renamed, Template=Renamed)) is Renamed
+    assert jinja_template_class(SimpleNamespace(JinjaTemplate=Renamed, Template=Legacy)) is Renamed

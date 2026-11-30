@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.1
+
+### Fix: 1.2.0 failed to import with netcommon 8.2.0
+
+- 1.2.0's `NetworkTemplate` imported `JinjaTemplate` from ansible.netcommon, the name
+  since its rename from `Template`. The ansible package bundles netcommon 8.2.0, which
+  has only `Template`; Python code that imports the collection directly (not through
+  `ansible-playbook`, which uses the collection path's 8.6.1) resolved to it and failed,
+  e.g. the caller's local plan render and its argspec export in the EE image. The import now
+  falls back to `Template`. Found before any rollout of 1.2.0.
+
 ## 1.2.0
 
 Faster refresh, topology reads and parsing, two additive options, and fixes found by
