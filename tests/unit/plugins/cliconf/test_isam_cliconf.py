@@ -92,6 +92,11 @@ def test_read_at_top_level_prompt_ends_at_the_exact_prompt_line():
     # never inside output: not at a line start, or another user's prompt-like text
     assert not pattern.search(b'configure system description "operator>#"\r\n')
     assert not pattern.search(b"x>#\r\nDS-SANITIZED-ISAM:other>#")
+    # paramiko searches the last 256 bytes: a window starting inside a line is no line start
+    assert not pattern.search(b"operator>#\" more output")
+    # line-break variants and trailing spaces after the prompt
+    assert pattern.search(b"x\nDS-SANITIZED-ISAM:operator>#   ")
+    assert pattern.search(b"x\r\n\rDS-SANITIZED-ISAM:operator>#")
     # options restored for the next command
     assert connection.options["persistent_buffer_read_timeout"] == 0.1
     assert connection.options["terminal_stdout_re"] is None

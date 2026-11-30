@@ -20,9 +20,11 @@
   command (`info ...`, `show ...`) sent at the top-level prompt as soon as that exact
   prompt line (`<system>:<user>>#`, the login user's, at a line start) arrives. All
   other commands, every command in a configuration context, and connections with their
-  own `terminal_stdout_re` keep their settings. Opt out per host with
-  `ansible_isam_exact_prompt_reads: false`. Works with `ansible.netcommon.network_cli`
-  (libssh and paramiko) and `nokia.isam.isam_network_cli`.
+  own `terminal_stdout_re` keep their settings; after a write that leaves the CLI in a
+  configuration context, reads take the normal path. Opt out per host with
+  `ansible_isam_exact_prompt_reads: false`. Verified live with
+  `ansible.netcommon.network_cli` and libssh (production's transport); paramiko and
+  `nokia.isam.isam_network_cli` take the same two connection options.
 - Live, read-only on ISAM-HOST-01 in the production EE image (netcommon network_cli,
   libssh): card refresh `lt:1/1/3` 667 s to 498 s with identical results (1530
   commands; per-instance reads 0.28 s to 0.18 s). Whole-family reads cannot replace

@@ -40,7 +40,8 @@ options:
       instead of waiting I(persistent_buffer_read_timeout) after every reply.
     - That wait guards against the generic prompt pattern matching inside the output;
       the exact line cannot. All other commands, and every command while the CLI is in
-      a configuration context, keep the connection's settings.
+      a configuration context (for example after a write left one), keep the
+      connection's settings.
     - Not used when I(terminal_stdout_re) is set for the connection.
     type: boolean
     default: true
@@ -100,7 +101,11 @@ class Cliconf(CliconfBase):
         # for the prompt (that would wait for a line that does not come).
         if not match or not user or match.group(1) != user:
             return None
-        pattern = r"(?<![^\r\n])[^\s>#]*" + re.escape(user + ">#")
+        # After a line break, never at the start of the searched text: paramiko searches only
+        # the reply's last 256 bytes, whose start can fall inside a line. A command's prompt
+        # always follows the echo line. Not anchored at the end: the device can print an
+        # alarm message right after the prompt, which must not leave the read waiting.
+        pattern = r"(?<=[\r\n])[^\s>#]*" + re.escape(user + ">#")
         return {"terminal_stdout_re": [{"pattern": pattern}], "persistent_buffer_read_timeout": 0.0}
 
     def _send_with_options(self, options, **kwargs):
