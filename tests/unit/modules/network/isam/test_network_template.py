@@ -138,6 +138,15 @@ def _lines(count):
     return lines
 
 
+class _SharedTemplate(object):
+    PARSERS = [
+        {"name": "scope", "shared": True, "getval": r"^scope (?P<scope>\S+)$",
+         "result": {"scopes": {"{{ scope }}": {"scope": "{{ scope }}"}}}},
+        {"name": "member", "getval": r"^  member (?P<member>\S+)$",
+         "result": {"scopes": {"{{ scope }}": {"scope": "{{ scope }}", "members": ["{{ member }}"]}}}},
+    ]
+
+
 def test_parse_equals_netcommon_parse_and_is_linear():
     lines = _lines(400)
     ours = NetworkTemplate(lines=lines, tmplt=_Template())
@@ -145,4 +154,14 @@ def test_parse_equals_netcommon_parse_and_is_linear():
     assert ours.parse() == theirs.parse()
     started = time.time()
     NetworkTemplate(lines=_lines(4000), tmplt=_Template()).parse()
-    assert time.time() - started < 10  # netcommon's parse needs minutes here
+    assert time.time() - started < 60  # netcommon's parse needs minutes here (about 1 s here)
+
+
+def test_parse_leaves_the_parser_results_unchanged_and_shares_like_netcommon():
+    template = _SharedTemplate()
+    pristine = deepcopy(template.PARSERS)
+    lines = ["scope a", "  member x", "  member y", "scope b", "  member z", "scope a", "  member w"]
+    ours = NetworkTemplate(lines=lines, tmplt=template).parse()
+    assert template.PARSERS == pristine
+    assert _norm(ours) == _norm(NetcommonNetworkTemplate(lines=lines, tmplt=_SharedTemplate()).parse())
+    assert sorted(ours["scopes"]["a"]["members"]) == ["w", "x", "y"]

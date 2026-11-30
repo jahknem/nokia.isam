@@ -33,6 +33,14 @@ before this release.
   netcommon's parse; unit tests compare `merge_into` with `dict_merge` on random nested
   data (results and exceptions) and the compiled templates with netcommon's.
 
+### Fix: an IPv6 antispoofing slot with only defaults read as unverified
+
+- `isam_ipv6_antispoofing_slot` targeted reads add `detail`
+  (`info configure ipv6-antispoofing slot <slot> detail`). Without it a slot with only
+  the default `bit-len` (64) prints just the header, so a card refresh reported the card's
+  slot as a gap (`unverified`). Read-only on ISAM-HOST-01: with `detail` the slot prints
+  (`no bit-len # value=64`) and parses as present with `bit_len` 64.
+
 ### Fix: `deleted` with named fields reset more than the named fields
 
 Found by the caller's render with the real collection, before anything was written. The
