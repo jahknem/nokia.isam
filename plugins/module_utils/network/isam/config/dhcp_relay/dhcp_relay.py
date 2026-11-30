@@ -12,6 +12,7 @@ from ansible_collections.ansible.netcommon.plugins.module_utils.network.common.r
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.dhcp_relay.dhcp_relay import Isam_dhcp_relayFacts
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.facts import Facts
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.rm_templates.dhcp_relay import Isam_dhcp_relayTemplate
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.write_verification import WriteVerification
 
 
 class _DhcpRelayFactsProvider(object):
@@ -32,7 +33,7 @@ class _DhcpRelayFactsProvider(object):
         return ansible_facts, []
 
 
-class Isam_dhcp_relay(ResourceModule):
+class Isam_dhcp_relay(WriteVerification, ResourceModule):
     """The isam_dhcp_relay config class."""
 
     def __init__(self, module):

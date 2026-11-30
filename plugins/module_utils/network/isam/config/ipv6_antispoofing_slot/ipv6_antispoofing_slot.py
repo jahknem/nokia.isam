@@ -44,6 +44,9 @@ class Isam_ipv6_antispoofing_slot(IsamResourceModule):
             self.run_commands()
         return self.result
 
+    def verification_have(self, after):
+        return self._by_name(after)
+
     def generate_commands(self):
         want = deepcopy(self.want)
         have = deepcopy(self.have)

@@ -48,6 +48,9 @@ class Isam_vlan_global(IsamResourceModule):
         self.have = self._normalize_config(self.have)
         self.before = deepcopy(self.have)
 
+    def verification_have(self, after):
+        return self._normalize_config(after)
+
     def generate_commands(self):
         want = self.want or {}
         have = self.have or {}
