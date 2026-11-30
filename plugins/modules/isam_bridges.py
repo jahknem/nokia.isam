@@ -187,6 +187,12 @@ options:
                    rendered as the C(l2fwder-vlan) command and is also the key
                    reported when the device is configured with the obsolete
                    C(network-vlan) spelling'
+                - 'another l2fwder_vlan or vlan_scope for a VLAN already on the
+                   port is sent as C(no vlan-id) and the VLAN again with all its
+                   attributes: the device does not change it in place (VLAN MGT
+                   error 150). The VLAN port goes with it, and with that what is
+                   configured on it (interface, QoS, relays). Refused for the
+                   port''s PVID VLAN.'
               network_vlan:
                 type: int
                 description:

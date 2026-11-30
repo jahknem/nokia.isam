@@ -1,18 +1,137 @@
 # Changelog
 
-## Unreleased
+## 1.2.3
 
 ### Faster session start: capabilities without device commands
 
 - netcommon asks the cliconf for the capabilities whenever a module opens its connection
-  (`get_resource_connection`). `get_capabilities` ran three show commands for `device_info`
-  (`show equipment slot | match exact:nt-a`, `show software-mngt version etsi detail`,
-  `show equipment slot nt-a detail`); nothing in the collection reads them. Now it answers
-  without the device: `network_os` and `network_os_platform`, or the full `device_info`
-  once `get_device_info()` has read it (that RPC is unchanged). Read-only on ISAM-LAB-01
-  (one targeted read, AWX): the capabilities call took 2.2–2.3 s (it opened the session and
-  ran the three commands); now it returns at once and the first read opens the session,
-  together 1.7 s instead of 2.5 s. The module task went from 8.0–9.4 s to 7.2–7.9 s.
+  (`get_resource_connection`). For `device_info`, `get_capabilities` ran show commands
+  (three before 1.2.1, two since); nothing in the collection or the caller reads them. Now it
+  answers without the device: `network_os` and `network_os_platform`, or the full
+  `device_info` once `get_device_info()` has read it (that RPC is unchanged). Read-only on
+  ISAM-LAB-01 with 1.2.0 (one targeted read through AWX): the capabilities call took
+  2.2-2.3 s (it opened the session and ran the commands); now it returns at once and the
+  first read opens the session, together 1.7 s instead of 2.5 s; the module task went from
+  8.0-9.4 s to 7.2-7.9 s.
+
+## 1.2.2
+
+### Fix: a read that leaves the CLI in a context waited until the command timeout
+
+- 1.2.1's exact-prompt reads ended only at the top-level prompt (`<system>:<user>>#`). A
+  read command that is incomplete makes ISAM enter that context and answer with its
+  prompt: `show pon interface` (the `pon_status` read) answers with
+  `<system>:<user>>show>pon>interface#`, so the read waited until the command timeout
+  (600 s in AWX) and failed. Found in the isolated AWX validation of 1.2.1 before any
+  rollout. Now any prompt of the login user at a line start ends the read; afterwards the
+  session is in a context and reads take the normal path, as before 1.2.1.
+- Live, read-only on ISAM-HOST-01 (production EE, 30 s command timeout): `show pon interface`
+  and three further reads; 1.2.1 failed the first, now all succeed with the same replies
+  as with `ansible_isam_exact_prompt_reads: false`.
+
+## 1.2.1
+
+Faster reads and four fixes; no new options except the opt-out variable
+`ansible_isam_exact_prompt_reads`. Read commands end at the exact top-level prompt instead
+of waiting 0.1 s after every reply; `isam_refresh` shares replies within a run, takes a
+card's bridge and VLAN ports from the bridge-port reads it makes anyway instead of
+`show interface stack`, and reads the ONT slot node once; the per-connection device
+information needs two short reads instead of three. Four fixes: changing the network VLAN
+of a VLAN on a bridge port (the device refused it); `deleted` with named fields on trap
+managers; on alarm entries; the import with netcommon 8.2.0.
+
+Live, read-only on ISAM-HOST-01 in the production EE (netcommon network_cli, libssh): card
+refresh `lt:1/1/3` 667 s (1.2.0) to 423 s with identical results (objects, sections,
+gaps, discovery children; a later run took 445 s under heavier device load, the unchanged
+QoS reads alone 23 s longer); ONT refresh 9.2 s to 5.8 s (the exact-prompt reads, below);
+connection setup 2.4 s to 1.7 s.
+
+### Fix: another network VLAN for a VLAN on a bridge port
+
+- `isam_bridges` (`merged`, `replaced`, `overridden`): another `l2fwder_vlan` or
+  `vlan_scope` for a VLAN already on the port was sent as `vlan-id N l2fwder-vlan M`. The
+  device refuses that (`VLAN MGT error 150 : The VLAN port is already attached to a
+  L2-forwarder`, ISAM-LAB-01, 710 to 711). Now the VLAN leaves the port
+  (`no vlan-id N`) and joins again with all its attributes, static users included. Its
+  VLAN port goes with it, and with that what is configured on it (interface, QoS,
+  relays); the module warns about it. The PVID VLAN (before or after the request) is
+  refused with a message: set another PVID first. Same forwarder, or the default
+  `vlan-scope l2fwder` that a read omits: unchanged.
+
+### Fix: 1.2.0 failed to import with netcommon 8.2.0
+
+- 1.2.0's `NetworkTemplate` imported `JinjaTemplate` from ansible.netcommon, the name
+  since its rename from `Template`. The ansible package bundles netcommon 8.2.0, which
+  has only `Template`; Python code that imports the collection directly (not through
+  `ansible-playbook`, which uses the collection path's 8.6.1) resolved to it and failed,
+  e.g. the caller's local plan render and its argspec export in the EE image. The import now
+  falls back to `Template`. Found before any rollout of 1.2.0.
+
+### Refresh: bridge and VLAN ports from the bridge-port reads the refresh makes anyway
+
+- `isam_refresh` keeps one reply per read command for its run (discovery and
+  configuration reads share them, as discovery sources always did; only successful
+  `info`/`show` replies). A UNI's bridge port and its VLAN ports come from
+  `info configure bridge port <UNI> flat detail`, which is also the `bridges.port` read of
+  that bridge port. When the refresh reads `bridges.port`, these scoped reads cost nothing
+  extra and are used for up to 256 UNIs per round (a UNI without a bridge port still costs
+  its read), instead of the device-wide `show interface stack` (69 s on ISAM-HOST-01) above
+  32 UNIs. Without `bridges.port` (a partial refresh) and above 256 UNIs the choice is
+  unchanged.
+- Live, read-only on ISAM-HOST-01 (production EE): card refresh `lt:1/1/3` 498 s to 423 s;
+  all 615 discovery relations have the same children, results identical. `stats.source_reads`
+  now counts the scoped reads (37 to 185).
+
+### Fix: deleted with named fields on trap managers and alarm entries
+
+- `isam_traps`: a manager (`managers`, `v6managers`) named with some of its fields lost
+  the whole manager (`no manager <address>`); now only the named fields are reset (`no
+  priority`, `no <shaping field>`, a named trap type switched off). The address alone, or
+  every field the manager has, still removes it (docs/development-style.md).
+- `isam_alarm`: naming a flag (`service_affecting`, `reporting`, `logging`) of an entry
+  reset its severity. The flags have no reset form (`no logging` sets false), so a named
+  flag is now left with a warning; `severity` is reset when named or when the index is
+  given alone, as before.
+
+### Connection: shorter device information
+
+- The cliconf plugin's device information (asked once per connection, so once per job)
+  reads `show equipment slot nt-a` instead of the whole slot table filtered on the device,
+  and no longer reads `show equipment slot nt-a detail`, whose serial number was never
+  returned. Same model and version (ISAM-HOST-01: `get_capabilities` 2.4 s to 1.7 s,
+  including the SSH login). A reply without the model or release now leaves that value
+  empty instead of failing the connection.
+
+### Refresh: ONT slots discovered from the slots family read
+
+- ONT -> ONT slot discovery reads the `equipment ont slot` node as `flat detail`, the
+  command of the `equipment_onts.slots` family read, so a refresh reads that node once
+  (9.7 s on ISAM-HOST-01). Read-only on ISAM-HOST-01 both forms cost the same and list the same
+  1280 slots, with the same children for every ONT and the same probe-rule fields
+  (planned card type, data ports) for every slot. Card refresh results identical; the
+  `command` of these discovery records is now the `flat detail` form.
+
+### Reads: no fixed wait after each reply
+
+- network_cli waits `persistent_buffer_read_timeout` (default 0.1 s) after every
+  prompt match, because the generic ISAM prompt pattern can match inside output. A card
+  refresh sends about 1500 commands, mostly small per-instance reads of 0.17 s each on
+  the device, so the wait was a third of their time. The cliconf plugin now ends a read
+  command (`info ...`, `show ...`) sent at the top-level prompt as soon as that exact
+  prompt line (`<system>:<user>>#`, the login user's, at a line start) arrives. All
+  other commands, every command in a configuration context, and connections with their
+  own `terminal_stdout_re` keep their settings; after a write that leaves the CLI in a
+  configuration context, reads take the normal path. Opt out per host with
+  `ansible_isam_exact_prompt_reads: false`. Verified live with
+  `ansible.netcommon.network_cli` and libssh (production's transport); paramiko and
+  `nokia.isam.isam_network_cli` take the same two connection options.
+- Live, read-only on ISAM-HOST-01 in the production EE image (netcommon network_cli,
+  libssh): card refresh `lt:1/1/3` 667 s to 498 s with identical results (1530
+  commands; per-instance reads 0.28 s to 0.18 s). Whole-family reads cannot replace
+  the per-instance QoS reads: `info configure qos interface flat` alone takes 810 s
+  there. ONT refresh (one ONT of `lt:1/1/3`, `enumeration: auto`), the same code with
+  `ansible_isam_exact_prompt_reads` false and true: 9.2 s to 5.8 s, same 40 sections and
+  4 gaps.
 
 ## 1.2.0
 

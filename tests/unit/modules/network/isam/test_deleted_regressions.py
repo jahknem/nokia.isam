@@ -503,3 +503,45 @@ def test_ipv6_antispoofing_targeted_read_proves_a_slot_with_only_defaults(monkey
     assert result["_sent"] == ["info configure ipv6-antispoofing slot 1/1/3 detail"]
     assert result["gathered"] == [{"name": "1/1/3", "bit_len": 64}]
     assert [o["existence"] for o in result["read_outcomes"]["outcomes"]] == ["present"], result["read_outcomes"]
+
+
+TRAP_MANAGER = ("configure trap manager 192.0.2.127 priority low change-trap alarm-chg-trap major-trap "
+                "min-severity indeterminate")
+
+
+@pytest.mark.parametrize("entry,expected", [
+    # named fields reset only themselves (found by the named-field sweep: naming 'priority'
+    # removed the whole manager)
+    ({"priority": "low"}, ["configure trap manager 192.0.2.127 no priority"]),
+    ({"major_trap": True}, ["configure trap manager 192.0.2.127 no major-trap"]),
+    ({"min_severity": "indeterminate", "change_trap": True},
+     ["configure trap manager 192.0.2.127 no change-trap no min-severity"]),  # one compact line
+    # the address alone, or every field it has, still removes the manager
+    ({}, ["configure trap no manager 192.0.2.127"]),
+    ({"priority": "low", "change_trap": True, "alarm_chg_trap": True, "major_trap": True,
+      "min_severity": "indeterminate"}, ["configure trap no manager 192.0.2.127"]),
+])
+def test_trap_manager_deleted_resets_only_the_named_fields(monkeypatch, entry, expected):
+    config = {"managers": [dict(entry, address="192.0.2.127")]}
+    result = run_module(monkeypatch, "isam_traps", {"state": "deleted", "config": config}, TRAP_MANAGER)
+    assert not result.get("failed"), result.get("msg")
+    assert sorted(result["commands"]) == sorted(expected)
+
+
+ALARM_ENTRY = "configure alarm entry door severity critical service-affecting reporting logging"
+
+
+@pytest.mark.parametrize("entry,expected,warned", [
+    ({}, ["configure alarm entry door no severity"], False),
+    ({"severity": "critical"}, ["configure alarm entry door no severity"], False),
+    # the flags have no reset form ('no logging' sets false): named, they are left and named
+    # in a warning -- severity is not reset for them (it was)
+    ({"logging": True}, [], True),
+    ({"severity": "critical", "reporting": True}, ["configure alarm entry door no severity"], True),
+])
+def test_alarm_entry_deleted_resets_only_the_named_fields(monkeypatch, entry, expected, warned):
+    config = {"entries": [dict(entry, index="door")]}
+    result = run_module(monkeypatch, "isam_alarm", {"state": "deleted", "config": config}, ALARM_ENTRY)
+    assert not result.get("failed"), result.get("msg")
+    assert result["commands"] == expected
+    assert any("no removal form" in w for w in result["_warnings"]) is warned

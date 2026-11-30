@@ -125,3 +125,143 @@ def test_an_ont_refresh_reads_its_uni_bridge_port_scoped_not_the_device_stack(mo
     objects = [tuple(o) if isinstance(o[1], str) else (o[0], tuple(o[1])) for o in result["refresh"]["objects"]]
     assert ("bridge_port", ("uni", uni)) in objects and ("vlan_port", ("uni", uni, "99")) in objects
     assert seen.count("info configure bridge port %s flat detail" % uni) >= 1
+
+
+def _pon_with_unis(count, stack_rows=None):
+    """A PON with ``count`` ONTs, each with one Ethernet UNI carrying a bridge port with VLAN 99.
+
+    More UNIs than SCOPED_MAX_PARENTS, so before the run's reply cache the bridge and VLAN
+    ports came from the device-wide stack."""
+    from .test_topology_discovery import flat, slot_config, status_table
+
+    pon = "1/1/5/1"
+    onts = ["%s/%d" % (pon, n) for n in range(1, count + 1)]
+    unis = ["%s/1/1" % ont for ont in onts]
+    bridge = dict(("info configure bridge port %s flat detail" % uni,
+                   flat("configure bridge port %s" % uni, "configure bridge port %s vlan-id 99" % uni)) for uni in unis)
+    fixed = {
+        "show equipment ont status pon %s" % pon: status_table(*onts),
+        "info configure equipment ont slot flat detail": slot_config(*("%s/1" % ont for ont in onts)),
+        "info configure ethernet ont flat": flat(*("configure ethernet ont %s admin-state up" % uni for uni in unis)),
+        "show interface stack": stack(stack_rows or []),
+    }
+    sent = []
+
+    def answer(command):
+        sent.append(command)
+        if command in bridge:
+            return bridge[command]
+        if command in fixed:
+            return fixed[command]
+        return EMPTY
+    return pon, unis, answer, sent
+
+
+def test_a_card_scale_refresh_takes_bridge_and_vlan_ports_from_the_bridge_reads_it_makes_anyway(monkeypatch):
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.discovery import SCOPED_MAX_PARENTS
+
+    pon, unis, answer, sent = _pon_with_unis(SCOPED_MAX_PARENTS + 8)
+    result = run_module(monkeypatch, "isam_refresh", {"kind": "pon", "identity": pon, "allow_broad_read": True}, answer)
+    outcome = result["refresh"]
+    assert "show interface stack" not in sent
+    # each UNI's bridge port read once: discovery's scoped read serves the bridges.port read
+    for uni in unis:
+        assert sent.count("info configure bridge port %s flat detail" % uni) == 1, uni
+    objects = json.loads(json.dumps(outcome["objects"]))
+    for uni in unis:
+        assert ["bridge_port", ["uni", uni]] in objects and ["vlan_port", ["uni", uni, "99"]] in objects
+    ports = [s for s in outcome["sections"] if (s["resource"], s["section"]) == ("bridges", "port")]
+    assert len(ports) == len(unis) and {s["status"] for s in ports} == {"present"}, ports[:2]
+    scopes = {d["read_scope"] for d in outcome["discovery"] if d["child_kind"] in ("bridge_port", "vlan_port")}
+    assert scopes == {"scoped"}
+
+
+def test_without_the_bridge_section_a_card_scale_refresh_keeps_the_device_wide_stack(monkeypatch):
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.discovery import SCOPED_MAX_PARENTS
+
+    pon, unis, answer, sent = _pon_with_unis(SCOPED_MAX_PARENTS + 8)
+    run_module(monkeypatch, "isam_refresh", {"kind": "pon", "identity": pon, "allow_broad_read": True,
+                                             "sections": ["isam_arp_relay"]}, answer)
+    # the VLAN-port section needs bridge and VLAN ports, but nothing reads the bridge ports
+    # one by one anyway: the one stack read is cheaper than 40 scoped reads
+    assert sent.count("show interface stack") == 1
+    assert not [c for c in sent if c.startswith("info configure bridge port ")]
+
+
+def test_the_repeated_scoped_sources_are_the_bridges_port_read_verbatim(monkeypatch):
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.discovery import SCOPED_SOURCES
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.refresh_run import REPEATED_SCOPED
+    from .test_topology_discovery import flat
+
+    uni = "1/1/5/1/3/1/1"
+    command = "info configure bridge port %s flat detail" % uni
+    assert set(REPEATED_SCOPED.values()) == {"bridges.port"}
+    assert {SCOPED_SOURCES[pair]["command"] % uni for pair in REPEATED_SCOPED} == {command}
+    sent = []
+
+    def answer(line):
+        sent.append(line)
+        if line == command:
+            return flat("configure bridge port %s" % uni, "configure bridge port %s vlan-id 99" % uni)
+        return EMPTY
+    result = run_module(monkeypatch, "isam_refresh", {"kind": "uni", "identity": uni, "sections": ["bridges.port"]},
+                        answer)
+    assert not result.get("failed"), result.get("msg")
+    # discovery (bridge port, its VLAN ports) and the bridges.port read: one command, sent once
+    assert [line for line in sent if line.startswith("info configure bridge ")] == [command]
+    ports = [s for s in result["refresh"]["sections"] if (s["resource"], s["section"]) == ("bridges", "port")]
+    assert [s["status"] for s in ports] == ["present"]
+
+
+def test_run_reads_keeps_successful_read_replies_only():
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.refresh_run import RunReads
+
+    calls = []
+
+    class Connection(object):
+        marker = "own"
+
+        def get(self, command, *args, **kwargs):
+            calls.append(command)
+            if command.startswith("info configure missing"):
+                raise ValueError("instance does not exist")
+            return "reply %d" % len(calls)
+
+    reads = RunReads(Connection())
+    assert reads.get("info configure vlan id 10 flat") == reads.get("info configure vlan id 10 flat") == "reply 1"
+    for _ in range(2):
+        try:
+            reads.get("info configure missing 1 flat")
+        except ValueError:
+            pass
+    assert reads.get("environment mode batch") == "reply 4" and reads.get("environment mode batch") == "reply 5"
+    assert reads.get("show x", prompt="?") == "reply 6"
+    assert calls.count("info configure vlan id 10 flat") == 1 and calls.count("info configure missing 1 flat") == 2
+    assert reads.marker == "own"
+
+
+def test_repeated_scoped_reads_count_as_free_only_up_to_a_bound():
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology import source_reads
+
+    def requests(count):
+        return [("uni", "1/1/5/1/%d/1/1" % n, "bridge_port") for n in range(1, count + 1)]
+    repeated = {("uni", "bridge_port")}
+    bound = source_reads.REPEATED_MAX_PARENTS
+    assert source_reads.scoped_allowed(requests(bound), repeated)
+    # past the bound a UNI without a bridge port could cost more than the stack: usual limit
+    assert not source_reads.scoped_allowed(requests(bound + 1), repeated)
+    assert not source_reads.scoped_allowed(requests(source_reads._scoped_limit() + 1))
+
+
+def test_the_ont_slot_node_is_read_once_for_discovery_and_the_slots_family_read(monkeypatch):
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.discovery import ONT_SLOT_SOURCE
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.family_reads import FAMILY_READS
+
+    entry = FAMILY_READS[("equipment_onts", "slots")]
+    assert entry["command"] == ONT_SLOT_SOURCE  # one command, so the run's reply serves both
+    pon, unis, answer, sent = _pon_with_unis(int(entry["min_ids"]) + 2)
+    result = run_module(monkeypatch, "isam_refresh", {"kind": "pon", "identity": pon, "allow_broad_read": True}, answer)
+    assert sent.count(ONT_SLOT_SOURCE) == 1
+    assert not [c for c in sent if c.startswith("info configure equipment ont slot ") and c != ONT_SLOT_SOURCE]
+    slots = [s for s in result["refresh"]["sections"] if (s["resource"], s["section"]) == ("equipment_onts", "slots")]
+    assert len(slots) == len(unis) and {s["status"] for s in slots} == {"present"}, slots[:2]
