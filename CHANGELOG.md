@@ -11,6 +11,24 @@
   e.g. the caller's local plan render and its argspec export in the EE image. The import now
   falls back to `Template`. Found before any rollout of 1.2.0.
 
+### Reads: no fixed wait after each reply
+
+- network_cli waits `persistent_buffer_read_timeout` (default 0.1 s) after every
+  prompt match, because the generic ISAM prompt pattern can match inside output. A card
+  refresh sends about 1500 commands, mostly small per-instance reads of 0.17 s each on
+  the device, so the wait was a third of their time. The cliconf plugin now ends a read
+  command (`info ...`, `show ...`) sent at the top-level prompt as soon as that exact
+  prompt line (`<system>:<user>>#`, the login user's, at a line start) arrives. All
+  other commands, every command in a configuration context, and connections with their
+  own `terminal_stdout_re` keep their settings. Opt out per host with
+  `ansible_isam_exact_prompt_reads: false`. Works with `ansible.netcommon.network_cli`
+  (libssh and paramiko) and `nokia.isam.isam_network_cli`.
+- Live, read-only on ISAM-HOST-01 in the production EE image (netcommon network_cli,
+  libssh): card refresh `lt:1/1/3` 667 s to 498 s with identical results (1530
+  commands; per-instance reads 0.28 s to 0.18 s). Whole-family reads cannot replace
+  the per-instance QoS reads: `info configure qos interface flat` alone takes 810 s
+  there.
+
 ## 1.2.0
 
 Faster refresh, topology reads and parsing, two additive options, and fixes found by
