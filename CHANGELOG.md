@@ -2,6 +2,18 @@
 
 ## 1.2.1
 
+### Fix: another network VLAN for a VLAN on a bridge port
+
+- `isam_bridges` (`merged`, `replaced`, `overridden`): another `l2fwder_vlan` or
+  `vlan_scope` for a VLAN already on the port was sent as `vlan-id N l2fwder-vlan M`. The
+  device refuses that (`VLAN MGT error 150 : The VLAN port is already attached to a
+  L2-forwarder`, ISAM-LAB-01, 710 to 711). Now the VLAN leaves the port
+  (`no vlan-id N`) and joins again with all its attributes, static users included. Its
+  VLAN port goes with it, and with that what is configured on it (interface, QoS,
+  relays); the module warns about it. The PVID VLAN (before or after the request) is refused with a message: set
+  another PVID first. Same forwarder, or the default `vlan-scope l2fwder` that a read
+  omits: unchanged.
+
 ### Fix: 1.2.0 failed to import with netcommon 8.2.0
 
 - 1.2.0's `NetworkTemplate` imported `JinjaTemplate` from ansible.netcommon, the name

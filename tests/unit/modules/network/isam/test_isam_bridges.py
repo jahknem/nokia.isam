@@ -377,6 +377,76 @@ class TestIsamBridgesModule(TestIsamModule):
         self.assertEqual(result["commands"], [])
         self.get_resource_connection.return_value.edit_config.assert_not_called()
 
+    def _facts(self, text):
+        class FakeConn:
+            def get(self, cmd):
+                return text
+
+        self.get_resource_connection_facts.return_value = FakeConn()
+
+    UNI_PORT = (
+        "configure bridge port 1/1/5/11/1/1/1\n"
+        "configure bridge port 1/1/5/11/1/1/1 vlan-id 10 tag single-tagged l2fwder-vlan 710 vlan-scope local\n"
+        "configure bridge port 1/1/5/11/1/1/1 vlan-id 20 tag single-tagged l2fwder-vlan 720 vlan-scope local qos priority:5\n"
+        "configure bridge port 1/1/5/11/1/1/1 vlan-id 20 static-user ip-address 192.0.2.5\n"
+        "configure bridge port 1/1/5/11/1/1/1 vlan-id 99\n"
+        "configure bridge port 1/1/5/11/1/1/1 pvid 99\n"
+    )
+
+    def test_isam_bridges_merged_moves_a_vlan_to_another_l2fwder(self):
+        """The device refuses l2fwder-vlan on a VLAN of the port (VLAN MGT error 150): it leaves and joins again complete."""
+        self._facts(self.UNI_PORT)
+        set_module_args(
+            dict(
+                config={"port": [{"port": "1/1/5/11/1/1/1", "vlan_id": [{"id": "20", "l2fwder_vlan": "721"}]}]},
+                state="merged",
+                _ansible_check_mode=True,
+            ),
+            ignore_provider_arg,
+        )
+        result = self.execute_module(changed=True)
+        self.assertEqual(
+            [c for c in result["commands"] if "vlan-id" in c],
+            [
+                "configure bridge port 1/1/5/11/1/1/1 no vlan-id 20",
+                "configure bridge port 1/1/5/11/1/1/1 vlan-id 20 tag single-tagged l2fwder-vlan 721 vlan-scope local qos priority:5",
+                "configure bridge port 1/1/5/11/1/1/1 vlan-id 20 static-user ip-address 192.0.2.5",
+            ],
+        )
+
+    def test_isam_bridges_merged_same_l2fwder_or_default_scope_stays(self):
+        self._facts(self.UNI_PORT + "configure bridge port 1/1/5/11/1/1/1 vlan-id 30 tag single-tagged l2fwder-vlan 730\n")
+        set_module_args(
+            dict(
+                config={"port": [{"port": "1/1/5/11/1/1/1", "vlan_id": [
+                    {"id": "10", "l2fwder_vlan": "710", "qos": "priority:3"},
+                    {"id": "30", "l2fwder_vlan": "730", "vlan_scope": "l2fwder"},
+                ]}]},
+                state="merged",
+                _ansible_check_mode=True,
+            ),
+            ignore_provider_arg,
+        )
+        result = self.execute_module(changed=True)
+        # Same forwarder (a read omits the default scope l2fwder): nothing leaves the port.
+        self.assertIn("configure bridge port 1/1/5/11/1/1/1 vlan-id 10 qos priority:3", result["commands"])
+        self.assertFalse([c for c in result["commands"] if "no vlan-id" in c])
+
+    def test_isam_bridges_merged_refuses_another_l2fwder_for_the_pvid(self):
+        self._facts(self.UNI_PORT)
+        for change in ({"pvid": 10}, {}):
+            set_module_args(
+                dict(
+                    config={"port": [{"port": "1/1/5/11/1/1/1", **change, "vlan_id": [{"id": "10", "l2fwder_vlan": "711"}]}]},
+                    state="merged",
+                    _ansible_check_mode=True,
+                ),
+                ignore_provider_arg,
+            )
+            if change:
+                result = self.execute_module(failed=True)
+                self.assertIn("VLAN 10 is the PVID", result["msg"])
+
     def test_isam_bridges_merged_sends_commands_through_edit_config(self):
         self.get_resource_connection_facts.return_value.get.return_value = ""
         set_module_args(
@@ -552,3 +622,15 @@ def test_a_set_tpid_is_reported_not_turned_into_a_field(monkeypatch):
     (port,) = result["parsed"]["port"]
     assert not [key for key in port if "tpid" in key], port
     assert any("vlan-tpid1 sets a TPID" in warning for warning in result["_warnings"]), result["_warnings"]
+
+
+def test_a_vlan_moved_to_another_l2fwder_warns_that_its_vlan_port_configuration_goes(monkeypatch):
+    text = ("configure bridge port 1/1/5/11/1/1/1 vlan-id 99\nconfigure bridge port 1/1/5/11/1/1/1 pvid 99\n"
+            "configure bridge port 1/1/5/11/1/1/1 vlan-id 20 tag single-tagged l2fwder-vlan 720 vlan-scope local\n")
+    config = {"port": [{"port": "1/1/5/11/1/1/1", "vlan_id": [{"id": "20", "l2fwder_vlan": "721"}]}]}
+    result = run_module(monkeypatch, "isam_bridges", {"state": "merged", "config": config}, text)
+    assert "configure bridge port 1/1/5/11/1/1/1 no vlan-id 20" in result["commands"]
+    assert any("VLAN 20 leaves and joins" in w and "not recreated" in w for w in result["_warnings"]), result["_warnings"]
+    same = run_module(monkeypatch, "isam_bridges", {"state": "merged", "config": {"port": [
+        {"port": "1/1/5/11/1/1/1", "vlan_id": [{"id": "20", "l2fwder_vlan": "720"}]}]}}, text)
+    assert not [w for w in same["_warnings"] if "leaves and joins" in w]
