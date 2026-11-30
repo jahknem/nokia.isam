@@ -12,7 +12,8 @@
   ISAM-LAB-01 with 1.2.0 (one targeted read through AWX): the capabilities call took
   2.2-2.3 s (it opened the session and ran the commands); now it returns at once and the
   first read opens the session, together 1.7 s instead of 2.5 s; the module task went from
-  8.0-9.4 s to 7.2-7.9 s.
+  8.0-9.4 s to 7.2-7.9 s. Since 1.2.1 the call made two short reads, so from 1.2.2 the
+  saving is those two reads (about 0.4 s on ISAM-HOST-01, within run-to-run variance there).
 
 ## 1.2.2
 
