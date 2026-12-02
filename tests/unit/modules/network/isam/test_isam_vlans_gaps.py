@@ -99,10 +99,7 @@ _capture = lab_captures.read
 
 
 def test_capture_gap_report_empty():
-    # The root config tree (and its gap report) land with the root-tree integration PR;
-    # until then this vlans-side assertion has nothing to run against.
-    config_tree = pytest.importorskip(
-        "ansible_collections.nokia.isam.plugins.module_utils.network.isam.config_tree")
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam import config_tree
 
     tree = config_tree.parse_config_tree(_capture("root-detail-flat.txt"))
     entry = config_tree.gap_report(tree)["families"]["vlans"]

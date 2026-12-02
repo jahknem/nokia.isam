@@ -102,9 +102,6 @@ def test_ihub_zero_encapsulation_sap_references_a_port_not_access_vlan_zero():
 
 
 def test_flat_root_facts_explicitly_report_known_ihub_omissions():
-    # Config_treeFacts ships with the config-tree PR; until then this expectation skips.
-    pytest.importorskip(
-        "ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.configuration.configuration")
     from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.configuration.configuration import Config_treeFacts
 
     class Module:
