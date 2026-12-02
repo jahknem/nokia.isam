@@ -102,8 +102,6 @@ def export_catalog():
             # "need" (the object an instance of this section requires, as isam_change
             # derives it: an ancestor kind, or a value of the entry itself).
             for need in spec.get("requires", ()):
-                if need.get("ordering"):
-                    continue  # a setting that cannot change later: never an existence rule
                 target = need.get("section") or "%s.%s" % (resource, section)
                 target_resource, target_section = target.split(".", 1)
                 if target_section not in FAMILIES[target_resource]["sections"]:
@@ -111,8 +109,7 @@ def export_catalog():
                 requires.append({"resource": resource, "section": section,
                                  "target_resource": target_resource, "target_section": target_section,
                                  "target_kind": need.get("kind"), "source_kind": need.get("for"),
-                                 "need": deepcopy(need.get("need")), "ordering": bool(need.get("ordering")),
-                                 "field": need.get("field"), "evidence": need["evidence"]})
+                                 "need": deepcopy(need.get("need")), "evidence": need["evidence"]})
             # A field the device takes once per scope instance (relations README);
             # isam_change checks such a rule against the device before writing.
             for entry in spec.get("unique", ()):

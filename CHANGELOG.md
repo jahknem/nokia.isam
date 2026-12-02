@@ -43,12 +43,16 @@
   for a call that names no serial, the pre-check read counted once in `reads`).
 - What the steps require on the device (relations `requires` entries with a `need`: a
   created entry's parent ONT, the VLAN a bridge port joins (its forwarding VLAN where one
-  is named), the QoS profiles the entries name including created profile chains, the UNI
+  is named), the QoS profiles the entries name (the profile chains by analogy with probe
+  P7, not separately probed), the UNI
   entry carrying the upstream bandwidth the attach needs; live ISAM-LAB-01 2026-12-02,
   AWX jobs) is checked for every step at once before anything is computed,
   in check mode, offline and before a write. Required objects are read once per family and
   section by exact identity (the read carries its reason in `reads`); an object the call
-  creates in any of its steps counts as present, an entry the device already has is not
+  brings in any of its steps counts as present and step order decides the rest — what an
+  earlier step removes and nothing recreates before the needing step is missing, while a
+  create the caller placed after the needing step is left to the device's own refusal; an
+  entry the device already has is not
   re-attached, and a gated rule (the UNI bandwidth entry: only where the device has the
   ONT) is applied only with its gate confirmed open. The failed result lists `missing`:
   every missing object once however many steps and instances need it, with `needed_by`
@@ -56,7 +60,9 @@
   many need it; the needing steps are failed with their own `missing`, the other steps
   computed as usual in check mode and offline, a write sends nothing at all and lists the
   same. Offline the given state is the device; a step whose own parent object lives in a
-  family the state does not give is refused by name (no device is ever read).
+  family the state does not give is refused by name (no device is ever read). What went
+  unchecked (offline a family the state does not give, on the device a read that failed)
+  is named in `warnings`, never passed over in silence.
 - Values the family argspecs mark `no_log` are masked in the result.
 - Design and measurements: `docs/isam-change-design.md`.
 

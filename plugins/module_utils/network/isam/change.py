@@ -39,11 +39,16 @@ config class with that state, as if its module had been called with it. What thi
   created entry's parent object, the object another entry refers to, the entry that must
   carry a setting, the profiles the entries name) is checked before anything is computed,
   in every path, for every step at once: required objects are read by exact identity (the
-  read of ``reads`` carries the reason), an object the call creates in any of its steps
-  or that nowhere is confirmed absent is not missing, and what is missing is reported
-  once per object (``missing``: what needs it and the rule's evidence) with the needing
-  steps failed and nothing sent. Offline the given state is the device; a requirement
-  of a family the state does not give cannot be checked and is named.
+  read of ``reads`` carries the reason), an object the call brings in any step counts as
+  present (a caller who orders the parts the wrong way round gets the device's own
+  refusal), one an earlier step removes and nothing recreates before the needing step is
+  missing (with ``operations`` the caller's step order is the device order), an object
+  nowhere confirmed absent is not missing, and what is missing is reported once per object (``missing``: what
+  needs it and the rule's evidence) with the needing steps failed and nothing sent.
+  Offline the given state is the device; what cannot be checked (a family the state does
+  not give, a read that failed) is named in ``warnings``, never passed over in silence;
+  a step whose own parent object lives in a family the state does not give is refused
+  by name.
 
 No ``rendered``, ``overridden``, ``gathered`` or ``parsed`` here: isam_read reads several
 families; ``overridden`` creates and removes in one family at once, which needs both
@@ -532,19 +537,39 @@ def _chain_to(stop_kind, chain):
     return None
 
 
-def _created_identities(steps):
-    """{(resource, section): {selector}} of the instances a step of the call creates or replaces
-    (a deleted step removes instances, it never creates them)."""
-    out = {}
-    for step in steps:
-        if step["state"] == "deleted":
-            continue
+def _call_events(steps):
+    """{(resource, section): {identity selector: [(step index, "create"|"remove")]}}, in step
+    order: what the call itself brings about for an instance (a merged/replaced step brings the
+    instances it names, a deleted step removes them). With ``operations`` the caller's step
+    order is the device order."""
+    events = {}
+    for index, step in enumerate(steps):
+        kind = "remove" if step["state"] == "deleted" else "create"
         resource = step["resource"]
         for section, entries in _identities(resource, step["config"]).items():
             fields = read_utils._identity_fields(resource, section)
             for entry in entries:
-                out.setdefault((resource, section), set()).add(read_utils._key(fields, entry))
-    return out
+                log = events.setdefault((resource, section), {}).setdefault(read_utils._key(fields, entry), [])
+                if (index, kind) not in log:
+                    log.append((index, kind))
+    return events
+
+
+def _call_state(events, target, index):
+    """What the call itself says about the required object for the given step: "remove" (an
+    earlier step removes it and no step up to this one recreates it: the device would refuse
+    the instance), "create" (the call brings it somewhere: write_steps puts the creating step
+    before the needing one, and a caller who ordered the parts the wrong way round gets the
+    device's own refusal, pinned by a control), else None (the call says nothing: the device
+    decides)."""
+    log = events.get(target[:2], {}).get(_identity_key(target[0], target[1], target[2]), ())
+    creates = [i for i, kind in log if kind == "create"]
+    removals = [i for i, kind in log if kind == "remove"]
+    if removals and max(removals) < index and not any(max(removals) < c <= index for c in creates):
+        return "remove"
+    if creates:
+        return "create"
+    return None
 
 
 def _derived_targets(need, item):
@@ -590,18 +615,17 @@ _REQUIREMENT_LABELS = {"ancestor": "a parent object", "attach-value": "an object
                        "attach-have": "an entry that must carry a setting", "references": "a profile an entry names"}
 
 
-def _requirements_wants(catalog, steps, created):
+def _requirements_wants(catalog, steps, events):
     """The requirements every creating step of the call puts on objects, as the relations
-    "requires" entries declare them (every entry with a "need"; an ordering-only entry never asks
-    for an object). Each want: the required object, the instance needing it, and how a device or
-    the given state can satisfy it."""
+    "requires" entries declare them (every entry with a "need"). Each want: the required object,
+    the instance needing it, and how a device or the given state can satisfy it."""
     from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.absence import _source
     from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.graph import _references
 
     decoders = dict(((binding["resource"], binding["section"]), binding["decoder"])
                     for binding in catalog["bindings"])
     profile_fields = catalog["profile_references"]
-    rules = [rule for rule in catalog["requires"] if rule.get("need") and not rule.get("ordering")]
+    rules = [rule for rule in catalog["requires"] if rule.get("need")]
     wants = []
 
     def add(index, resource, section, need_id, target, form, phrase, evidence, need, chain, chain_created):
@@ -612,7 +636,8 @@ def _requirements_wants(catalog, steps, created):
                       "target": target, "target_key": "%s.%s:%s" % (target[0], target[1], key),
                       "object_kind": need.get("ancestor"), "form": form, "need": need, "chain": chain,
                       "chain_created": chain_created,
-                      "created": key in created.get((target[0], target[1]), ()),
+                      "created": _call_state(events, target, index) == "create",
+                      "removed": _call_state(events, target, index) == "remove",
                       "reason": "%s.%s requires %s: %s" % (resource, section, phrase, evidence)})
 
     for index, step in enumerate(steps):
@@ -635,14 +660,14 @@ def _requirements_wants(catalog, steps, created):
                 chain = _ancestor_chain(decoder, identity_value) if len(fields) == 1 else []
                 if rule.get("source_kind") and (not chain or chain[0][0] != rule["source_kind"]):
                     continue
-                # the whole chain the entry lives in comes with the call: write_steps keeps the
-                # order, the device sees the parents before the entry reaches it
+                # the chain the call brings comes with it, at any position (write_steps keeps
+                # the order; a wrong-order caller gets the device's own judgement); one an
+                # earlier step removes does not
                 chain_created = False
                 for kind, current in chain[1:]:
                     source = _source(kind, current)
-                    if source is not None and _identity_key(source["resource"], source["section"],
-                                                            source["ids"][0]) in created.get(
-                                                                (source["resource"], source["section"]), ()):
+                    if source is not None and _call_state(
+                            events, (source["resource"], source["section"], source["ids"][0]), index) == "create":
                         chain_created = True
                         break
                 evidence = rule["evidence"]
@@ -702,6 +727,7 @@ class _Presence(object):
         self._present = {}     # (resource, section) -> {selector: its entry, when readable}
         self._absent = set()   # (resource, section, selector) confirmed absent
         self._asked = set()    # (resource, section, selector) asked at least once
+        self._unchecked = {}   # (resource, section) -> (what failed, objects left unjudged)
 
     def _given_items(self, resource, section):
         data = self._state_of.get(resource) if self._state_of is not None else None
@@ -736,15 +762,20 @@ class _Presence(object):
                 else:
                     self._present.setdefault((resource, section), {})[key] = hit
             return
+        why = None
         try:
             out = read_utils.read_one(self._module, {"kind": "configuration", "resource": resource,
                                                      "section": section, "ids": pending})
-        except Exception:  # a broken requirement read alone never ends the call
+        except Exception as exc:  # a broken requirement read alone never ends the call
             out = {"status": "error"}
+            why = "the read failed (%s)" % exc
         self._reads.append({"resource": resource, "instances": {section: list(pending)},
                             "collected_at": _now(), "reason": reason})
         if out.get("status") not in ("ok", "partial"):
-            return  # nothing was confirmed: the identities stay unknown
+            # nothing was confirmed: the identities stay unknown, but never silently unchecked
+            self._note_unchecked(resource, section,
+                                 why or "the device answered status %s" % out.get("status"), pending)
+            return
         items = read_utils._section_items(out.get("data"), section)
         for value in out.get("returned_ids") or []:
             key = _identity_key(resource, section, value)
@@ -766,6 +797,15 @@ class _Presence(object):
     def absent(self, resource, section, identity_value):
         key = _identity_key(resource, section, identity_value)
         return key is not None and (resource, section, key) in self._absent
+
+    def _note_unchecked(self, resource, section, why, identities):
+        failed, before = self._unchecked.get((resource, section), (why, 0))
+        self._unchecked[(resource, section)] = (why, before + len(identities))
+
+    def unchecked(self):
+        """[(what went unchecked, how many required objects it left unjudged)] of the failed
+        existence reads: what they asked for is neither judged nor pretended."""
+        return [(resource, section, why, n) for (resource, section), (why, n) in sorted(self._unchecked.items())]
 
 
 def _gate_open(presence, want, state_of):
@@ -791,21 +831,26 @@ def _gate_open(presence, want, state_of):
 
 
 def _requirements_preflight(module, steps, state_of=None):
-    """(missing, reads, refusal): what the steps that create or replace require on the device,
-    against the device (offline: the given state), for every step at once.
+    """(missing, reads, refusal, warnings): what the steps that create or replace require on the
+    device, against the device (offline: the given state), for every step at once.
 
     ``missing``: one entry per required object, however many steps and instances need it:
     {"resource", "section", "id"} (its authoritative existence read, as topology.absence names
     it), "needed_by" (the step index, the resource and the identity of the instance that needs
-    it) and "reason" (the rule and its evidence). An object the call creates itself (in any
-    step: the write order brings a created parent first), one the device has and one nowhere
-    confirmed absent is not missing; a rule whose gate is not confirmed open is not applied.
-    Offline, a family the given state does not give says nothing: an ordinary requirement is
-    not checked there, and a step whose own parent object lives in such a family cannot be
-    checked at all (``refusal`` names it); nothing is read from a device."""
+    it) and "reason" (the rule and its evidence). An object the call brings in any step
+    counts as present (write_steps puts the creating step first; a caller who ordered the
+    parts the wrong way round gets the device's own refusal), one an earlier step removes
+    and nothing recreates before the needing step is missing (with ``operations`` the
+    caller's step order is the device order), one the device
+    has and one nowhere confirmed absent is not missing; a rule whose gate is not confirmed open
+    is not applied. Offline, a family the given state does not give says nothing: an ordinary
+    requirement is not checked there (a ``warning`` names it, once per target section) and a
+    step whose own parent object lives in such a family cannot be checked at all (``refusal``
+    names it); nothing is read from a device. A requirement read that fails leaves its objects
+    unjudged, never silently: a ``warning`` names it."""
     catalog = export_catalog()
-    created = _created_identities(steps)
-    wants = _requirements_wants(catalog, steps, created)
+    events = _call_events(steps)
+    wants = _requirements_wants(catalog, steps, events)
     reads = []
     presence = _Presence(module, state_of, reads)
 
@@ -817,25 +862,28 @@ def _requirements_preflight(module, steps, state_of=None):
                         and not presence.given(want["target"][0], want["target"][1]))
         if unable:
             return None, [], ("the requirements of this call cannot be checked offline: %s "
-                              "(give the family in running_config, or check on the device)" % "; ".join(unable))
+                              "(give the family in running_config, or check on the device)" % "; ".join(unable)), []
 
-    # one read per instance list: the existence of every required object the call does not
-    # create itself, by exact identity
+    # one read per instance list: the existence of every required object the call brings about
+    # itself is not asked, and one an earlier step removes is known without asking
     round1 = {}
+    unchecked = {}  # offline: (resource, section) -> how many instances need it unchecked
     for want in wants:
-        if want["created"]:
+        if want["created"] or want["removed"]:
             continue
         if want["form"] in ("attach-value", "attach-have") and want["chain_created"]:
             continue  # a fresh provisioning brings its parents in order
         if not presence.given(want["target"][0], want["target"][1]):
-            continue  # offline: the state does not give that family, nothing can be stated
+            # offline: the state does not give that family; said once per section, not silence
+            unchecked[want["target"][:2]] = unchecked.get(want["target"][:2], 0) + 1
+            continue
         batch = (want["target"][0], want["target"][1])
         if want["target"][2] not in round1.setdefault(batch, []):
             round1[batch].append(want["target"][2])
     for (resource, section), ids in sorted(round1.items()):
         labels = sorted({_REQUIREMENT_LABELS[want["form"]] for want in wants
                          if want["target"][:2] == (resource, section)
-                         and not want["created"] and not want["chain_created"]})
+                         and not want["created"] and not want["removed"] and not want["chain_created"]})
         presence.look_up(resource, section, ids,
                          "requirements: %s the steps require in %s.%s"
                          % ("; ".join(labels), resource, section))
@@ -860,6 +908,10 @@ def _requirements_preflight(module, steps, state_of=None):
                       "this call attaches anew)")
     for want in wants:
         if want["created"]:
+            continue
+        if want["removed"]:
+            # the call itself removes the object before the needing step: the device would refuse
+            note(want, "; an earlier step of the call removes it")
             continue
         target_resource, target_section, target_id = want["target"]
         if not presence.given(target_resource, target_section):
@@ -888,7 +940,14 @@ def _requirements_preflight(module, steps, state_of=None):
             note(want, "; the entry %s exists but carries no %s"
                  % (_render_id(target_id), _have_phrase(want["need"]["have"])))
 
-    return missing, reads, None
+    # what went unchecked is said, once per target section, never passed over in silence
+    warnings = ["requirements not checked: %s.%s (not in running_config) needed by %d instance%s"
+                % (resource, section, n, "" if n == 1 else "s")
+                for (resource, section), n in sorted(unchecked.items())]
+    warnings += ["requirements not checked: %s.%s (%s), %d required object%s could not be judged"
+                 % (resource, section, why, n, "" if n == 1 else "s")
+                 for resource, section, why, n in presence.unchecked()]
+    return missing, reads, None, warnings
 
 
 def _needing(missing):
@@ -910,7 +969,7 @@ def _requirements_report(missing):
         for entry in missing)
 
 
-def _requirement_failed(steps, missing, reads):
+def _requirement_failed(steps, missing, reads, warnings=None):
     """The refused write: the steps needing a missing object failed, the others did not run,
     nothing was sent."""
     needing = _needing(missing)
@@ -921,8 +980,11 @@ def _requirement_failed(steps, missing, reads):
                                 msg="%s: %s" % (step["resource"], _requirements_report(needing[index]))))
         else:
             out.append(_summary(step, status="not_run", commands=[]))
-    return {"failed": True, "changed": False, "msg": _requirements_report(missing), "missing": missing,
-            "steps": out, "reads": reads}
+    result = {"failed": True, "changed": False, "msg": _requirements_report(missing), "missing": missing,
+              "steps": out, "reads": reads}
+    if warnings:
+        result["warnings"] = list(warnings)
+    return result
 
 
 def _refusal_result(refusal, steps, reads):
@@ -943,7 +1005,7 @@ def run(module):
     return _write(module, steps)
 
 
-def _computed(module, steps, state_of, reads, missing=None, needing=None):
+def _computed(module, steps, state_of, reads, missing=None, needing=None, warnings=None):
     out = []
     for index, step in enumerate(steps):
         if needing and index in needing:
@@ -953,10 +1015,16 @@ def _computed(module, steps, state_of, reads, missing=None, needing=None):
         try:
             result = compute(module, step, step_have(step["resource"], state_of[step["resource"]], step["config"]))
         except StepFailed as exc:
-            return {"failed": True, "changed": False, "msg": "%s: %s" % (step["resource"], exc), "reads": reads,
-                    "steps": out + [_summary(s, status="not_run", commands=[]) for s in steps[len(out):]]}
+            result = {"failed": True, "changed": False, "msg": "%s: %s" % (step["resource"], exc), "reads": reads,
+                      "steps": out + [_summary(s, status="not_run", commands=[]) for s in steps[len(out):]]}
+            if warnings:
+                result["warnings"] = list(warnings)
+            return result
         out.append(_summary(step, status="ok", commands=result["commands"], warnings=result["warnings"]))
     result = {"changed": any(step["commands"] for step in out), "steps": out, "reads": reads}
+    if warnings:
+        # what the requirements check could not judge: said, not passed over
+        result["warnings"] = list(warnings)
     if missing:
         # every other step was computed as usual; the call is still refused: what it needs
         # on the device is missing
@@ -990,11 +1058,11 @@ def _offline(module, steps, running):
     violation, _read_error, _reads = _unique_preflight(module, steps, state_of)
     if violation:
         return _unique_refused(steps, violation, [])  # the given state already shows the conflict
-    missing, _requirement_reads, refusal = _requirements_preflight(module, steps, state_of)
+    missing, _requirement_reads, refusal, warnings = _requirements_preflight(module, steps, state_of)
     if refusal:
         return _refusal_result(refusal, steps, [])
     result = _computed(module, steps, state_of, [], missing=missing or None,
-                       needing=_needing(missing) if missing else None)
+                       needing=_needing(missing) if missing else None, warnings=warnings)
     result["changed"] = False  # as the family modules offline: nothing was sent
     return result
 
@@ -1009,7 +1077,7 @@ def _check(module, steps):
                 "steps": [_summary(step, status="not_run", commands=[]) for step in steps], "reads": reads}
     if violation:
         return _unique_refused(steps, violation, reads)
-    missing, requirement_reads, refusal = _requirements_preflight(module, steps)
+    missing, requirement_reads, refusal, warnings = _requirements_preflight(module, steps)
     reads += requirement_reads
     if refusal:
         return _refusal_result(refusal, steps, reads)
@@ -1024,7 +1092,8 @@ def _check(module, steps):
                     "steps": [_summary(step, status="not_run", commands=[]) for step in steps], "reads": reads}
         reads.append({"resource": resource, "instances": "all" if config is None else _identities(resource, config),
                       "collected_at": _now()})
-    return _computed(module, steps, state_of, reads, missing=missing or None, needing=needing or None)
+    return _computed(module, steps, state_of, reads, missing=missing or None, needing=needing or None,
+                     warnings=warnings)
 
 
 def _write(module, steps):
@@ -1037,12 +1106,12 @@ def _write(module, steps):
                 "steps": [_summary(step, status="not_run", commands=[]) for step in steps], "reads": reads}
     if violation:
         return _unique_refused(steps, violation, reads)  # nothing sent
-    missing, requirement_reads, refusal = _requirements_preflight(module, steps)
+    missing, requirement_reads, refusal, warnings = _requirements_preflight(module, steps)
     reads += requirement_reads
     if refusal:
         return _refusal_result(refusal, steps, reads)
     if missing:
-        return _requirement_failed(steps, missing, reads)  # nothing sent
+        return _requirement_failed(steps, missing, reads, warnings)  # nothing sent
     out, changed = [], False
     for step in steps:
         try:
@@ -1053,7 +1122,14 @@ def _write(module, steps):
             changed = changed or bool(exc.fields.get("changed"))
             out.append(_summary(step, status="failed", msg=str(exc), **fields))
             out += [_summary(s, status="not_run", commands=[]) for s in steps[len(out):]]
-            return {"failed": True, "changed": changed, "msg": "%s: %s" % (step["resource"], exc), "steps": out, "reads": reads}
+            result = {"failed": True, "changed": changed, "msg": "%s: %s" % (step["resource"], exc), "steps": out,
+                      "reads": reads}
+            if warnings:
+                result["warnings"] = list(warnings)
+            return result
         changed = changed or result.pop("changed")
         out.append(_summary(step, status="ok", **result))
-    return {"changed": changed, "steps": out, "reads": reads}
+    result = {"changed": changed, "steps": out, "reads": reads}
+    if warnings:
+        result["warnings"] = list(warnings)  # what the requirement reads could not judge
+    return result

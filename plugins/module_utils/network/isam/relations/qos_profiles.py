@@ -28,17 +28,19 @@ RELATIONS = {
                    # Every option that names a profile is a requirement of the instance that
                    # carries it, including the profile chains (a scheduler-node entry naming its
                    # shaper-profile): isam_change reads the referenced profiles by exact identity
-                   # before computing, in one round per chain level (refresh.reference_reads).
-                   # The device answers a create whose profile does not exist: live write
-                   # ISAM-LAB-01 2026-12-02: a qos interfaces entry naming a scheduler-node
-                   # profile the device lacks was refused ("Error : invalid token"); a created
-                   # scheduler-node profile naming an absent shaper profile was refused the same.
+                   # before computing. Live: probe P7 (ISAM-LAB-01 2026-12-02), a qos interfaces
+                   # ONT entry naming a scheduler-node profile the device lacks was refused
+                   # ("Error : invalid token"). The chain case itself (a created scheduler-node
+                   # profile naming an absent shaper profile) was never probed: it is taken by
+                   # analogy with P7 and the device's reference syntax, which is the same reference
+                   # the reference_fields rules describe.
                    "requires": [
                        {"section": "qos_profiles.config", "need": {"references": True},
-                        "evidence": "live write ISAM-LAB-01 2026-12-02: a qos profile or interface entry "
-                                    "naming a profile the device lacks is refused (invalid token); the "
-                                    "reference rules in this family's reference_fields say which options "
-                                    "name which profile types"},
+                        "evidence": "live write ISAM-LAB-01 2026-12-02 (probe P7): an interface entry naming "
+                                    "a profile the device lacks is refused (invalid token); the profile chains "
+                                    "name the same references (this family's reference_fields say which "
+                                    "options name which profile types) and are assumed refused alike, by "
+                                    "analogy - not probed live"},
                    ]},
     },
 }

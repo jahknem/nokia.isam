@@ -48,12 +48,16 @@ description:
     ONT, the VLAN a bridge port joins, the QoS profiles the entries name, the UNI's
     upstream bandwidth entry) is checked for every step at once before anything is
     computed, in check mode, offline and before a write. Required objects are read by
-    exact identity; an object the call creates in any of its steps counts as present.
-    The result is then failed with a C(missing) list naming every missing object once (its existence
+    exact identity; an object the call brings in any of its steps counts as present, and
+    step order decides the rest — what an earlier step removes and nothing recreates
+    before the needing step is missing. The result is then failed with a C(missing) list
+    naming every missing object once (its existence
     read, the instances that need it and the rule's evidence), the needing steps failed,
     the other steps computed as usual in check mode and offline, and nothing sent at all
     before a write. Offline a family the given state does not give says nothing; a step
-    whose own parent object lives in such a family is refused by name.
+    whose own parent object lives in such a family is refused by name. What went unchecked
+    (offline a family the state does not give, on the device a read that failed) is named
+    in C(warnings), never passed over in silence.
   - Supported families are C(ani_onts), C(bridges), C(equipment_onts), C(ethernet_onts),
     C(interfaces), C(isam_arp_relay), C(isam_dhcp_relay), C(isam_equipment), C(ntp_onts),
     C(pon_interfaces), C(qos_interfaces) and C(qos_profiles).
@@ -219,6 +223,15 @@ missing:
   returned: failure because of a missing requirement
   type: list
   elements: dict
+warnings:
+  description: >-
+    When the requirements check could not judge everything; one entry per unchecked
+    thing, naming it (offline, a family C(running_config) does not give; on the
+    device, a read that failed) and how many instances or objects it leaves
+    unjudged. What went unchecked is said, never passed over in silence.
+  returned: when a requirement could not be checked
+  type: list
+  elements: str
 """
 
 from ansible.module_utils.basic import AnsibleModule

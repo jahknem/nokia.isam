@@ -241,7 +241,10 @@ The device refuses a creation whose requirements it misses (live ISAM-LAB-01
 2026-12-02, AWX jobs: an ONT slot without its ONT, a QoS interface of a
 missing ONT, a bridge port VLAN whose forwarding VLAN the vlans family lacks, a VLAN
 attached before the UNI's qos entry carries an upstream-queue bandwidth profile, a
-reference to a QoS profile that does not exist). `isam_change` checks those requirements
+reference to a QoS profile that does not exist — probe P7, live for the QoS interface
+entry; the profile-chain case (a scheduler-node profile naming an absent shaper) is
+taken by analogy with P7 and the reference syntax, not probed live). `isam_change`
+checks those requirements
 itself before anything is computed, in check mode, offline and before a write, so one
 check shows everything that is missing at once — the list a caller can offer to add to
 the plan.
@@ -257,7 +260,10 @@ against the device's own behaviour:
 * an object any step of the call creates counts as present, wherever that step sits in
   the order — `write_steps` puts the creating step first, and a caller may name the parts
   in any order (a control pins that a slot step run before its ONT step still reaches the
-  device and gets the device's own refusal);
+  device and gets the device's own refusal); step order decides the removal side: what an
+  earlier step removes and no step between recreates is missing for a later step (with
+  `operations` the caller's order is the device order — a slot planned under an ONT the
+  same call deletes first would be refused by the device, so the check refuses it too);
 * an entry the device already has is not re-checked (the device took its attachments when
   they were made; re-attaching is what the rule is about, so only attachments the call
   introduces anew can be missing) — this keeps an idempotent check and a move silent;
@@ -276,7 +282,10 @@ are `failed` with their own `missing`, in check mode and offline every other ste
 computed as usual, and a write sends nothing at all and lists the same (`missing` equals
 the check's). Offline the given state is the device: a family the state does not give
 says nothing (its requirements are not checked), and a step whose own parent object lives
-in such a family is refused by name rather than pretended.
+in such a family is refused by name rather than pretended. Nothing goes unchecked in
+silence: the result's `warnings` name, once per target section, what could not be
+checked — offline a family `running_config` does not give, on the device a requirement
+read that failed — with how many instances or objects it leaves unjudged.
 
 ## Calls of a the caller change
 
