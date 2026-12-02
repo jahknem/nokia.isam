@@ -543,7 +543,9 @@ def _vlan_reads(reads):
 def _bridge_results(root):
     reads, _ = refresh.configuration_reads(refresh.known_objects(root, ont_discovery()))
     assert ("bridges", "port") in {(r["resource"], r["section"]) for r in reads}
-    return ctx(root) + answer(reads, data={("bridges", "port"): PORTS})
+    # The shape a real read of bridges.port returns: the family's sections, not a bare list
+    # (read.read_one hands the family's facts; bridges has instance lists per section).
+    return ctx(root) + answer(reads, data={("bridges", "port"): {"port": PORTS}})
 
 
 def test_the_vlans_the_bridge_ports_join_are_read():
@@ -577,3 +579,35 @@ def test_a_vlan_the_device_confirms_absent_is_known_not_a_gap():
     assert done["complete"], done["gaps"]
     status = dict((str(r["id"]), r["status"]) for r in done["references"] if r["resource"] == "vlans")
     assert status == {"10": "present", "710": "absent"}, done["references"]
+
+
+
+# -- a failed read says why -----------------------------------------------------
+# ISAM-HOST-01 2026-12-02 (AWX job, read only): a PON refresh lost 489 sections to
+# "read_read_failed" with no reason anywhere. A failed read keeps a short, single-line reason
+# (the exception's first line, at most 200 characters) and the refresh's gaps carry it.
+
+def test_a_failed_read_keeps_a_short_reason(monkeypatch):
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam import read as read_utils
+
+    def broken(*args, **kwargs):
+        raise Exception("command timeout triggered, timeout value is 30 secs.\nSee the timeout setting options " + "x" * 400)
+
+    monkeypatch.setattr(read_utils, "_gather_config", broken)
+    result = read_utils.read_one(None, {"kind": "configuration", "resource": "ntp_onts", "section": "config", "ids": [ONT]})
+    assert result["status"] == "error" and result["error"] == "read_failed"
+    assert result["error_detail"] == "command timeout triggered, timeout value is 30 secs.", result
+    assert result["unverified_ids"] == [ONT]
+
+
+def test_the_refresh_gap_of_a_failed_read_carries_its_reason():
+    root = ("ont", ONT)
+    objects = refresh.known_objects(root, ont_discovery())
+    reads, _ = refresh.configuration_reads(objects)
+    results = ctx(root) + answer(reads, errors={("ntp_onts", "config")})
+    for result in results:
+        if result.get("resource") == "ntp_onts":
+            result["error_detail"] = "command timeout triggered, timeout value is 30 secs."
+    done = refresh.evaluate(root, ont_discovery(), results, now=NOW)
+    ntp = [g for g in done["gaps"] if g.get("resource") == "ntp_onts"]
+    assert ntp and all(g["reason"] == "read_read_failed" and g["error_detail"].startswith("command timeout") for g in ntp), ntp
