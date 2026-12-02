@@ -72,6 +72,7 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.targeted i
     TARGETED_WRITES,
 )
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology import export_catalog, identity
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.needs import derived_targets
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.write_order import write_steps
 
 # Ansible ships a module only the module_utils it finds imported by name: every family is
@@ -571,28 +572,6 @@ def _call_state(events, target, index):
     return "late" if "create" in [kind for i, kind in log if i > index] else None
 
 
-def _derived_targets(need, item):
-    """The concrete objects one entry requires, as the relation's "need" rule says: the value of
-    the "from" field (each element of a list), the "value" field of an element when it names one,
-    else its "else" field."""
-    value = item.get(need["from"]) if need.get("from") else None
-    out = []
-    for element in value if isinstance(value, list) else [value]:
-        if element is None:
-            continue
-        if isinstance(element, dict):
-            chosen = None
-            if need.get("value") and element.get(need["value"]) not in (None, ""):
-                chosen = element[need["value"]]
-            elif need.get("else") and element.get(need["else"]) not in (None, ""):
-                chosen = element[need["else"]]
-        else:
-            chosen = element
-        if chosen not in (None, "") and chosen not in out:
-            out.append(chosen)
-    return out
-
-
 def _carries(item, have):
     """Whether an entry carries every "have" rule: each a list field with one element carrying
     the required field (relations README: what satisfies an instance requirement)."""
@@ -690,7 +669,7 @@ def _requirements_wants(catalog, steps, events):
                         add(index, resource, section, identity_value, target, "references",
                             "the %s profile %s it names" % (profile_kind, name), evidence, need, chain, False)
                 else:
-                    for target_id in _derived_targets(need, item):
+                    for target_id in derived_targets(need, item):
                         target = (rule["target_resource"], rule["target_section"], target_id)
                         if need.get("have"):
                             add(index, resource, section, identity_value, target, "attach-have",
@@ -928,7 +907,7 @@ def _requirements_preflight(module, steps, state_of=None):
                              current_reason % (want["resource"], want["section"]))
             current = presence.item(want["resource"], want["section"], want["id"])
             if current is not None and _render_id(target_id) in [_render_id(found)
-                                                                 for found in _derived_targets(want["need"], current)]:
+                                                                 for found in derived_targets(want["need"], current)]:
                 continue  # the device already carries this reference: the call attaches nothing new
         if presence.absent(target_resource, target_section, target_id):
             if want["form"] == "attach-have" and want["need"].get("gate") and not _gate_open(presence, want, state_of):

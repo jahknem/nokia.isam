@@ -15,8 +15,9 @@ No CLI execution or Ansible dependency. A refresh runs in rounds:
    identity, as ``isam_read`` requests. Sections are read even when the previous
    snapshot had nothing there: only a read establishes absence.
 3. ``pending_reference_reads(read_results)`` names the shared definitions (QoS
-   profiles, ...) the present configuration refers to and that are not read yet, as
-   further ``isam_read`` rounds until it returns nothing.
+   profiles, the VLANs the bridge ports join, ...) the present configuration refers
+   to and that are not read yet, as further ``isam_read`` rounds until it returns
+   nothing.
 4. ``evaluate(...)`` classifies every (object, section) and every referenced
    definition as ``present``, ``absent`` (the device confirmed it) or a named gap,
    and every discovery relation as fresh, failed, missing or unimplemented. The
@@ -396,8 +397,19 @@ def _profile_fields():
 
 
 def reference_reads(read_results):
-    """isam_read requests for the shared definitions present configuration refers to."""
+    """isam_read requests for the shared definitions present configuration refers to.
+
+    Three sources: the profile fields an entry names (the relations'
+    ``profile_references``), plain ``references`` options, and the relations'
+    ``requires`` entries whose ``need`` is of the ``from`` form *without* ``have``:
+    the object each entry names for itself, in another family's section (the VLANs a
+    bridge port joins: the forwarding VLAN when the vlan_id element names one, else
+    the id). Such a need is derived by the one shared rule the isam_change
+    requirements preflight applies too (``needs.derived_targets``). A ``have`` need
+    is an attachment requirement on an existing entry, not a definition to read.
+    """
     from .graph import _references
+    from .needs import derived_targets
     fields = _profile_fields()
     profiles, other = set(), {}
     for result in read_results:
@@ -410,11 +422,24 @@ def reference_reads(read_results):
                 if kind and name:
                     profiles.add((kind, name))
         spec = (FAMILIES.get(resource) or {}).get("sections", {}).get(result.get("section") or "config", {})
+        rows = data if isinstance(data, list) else [data]
         for option, target in (spec.get("references") or {}).items():
-            for row in data if isinstance(data, list) else [data]:
+            for row in rows:
                 value = row.get(option) if isinstance(row, dict) else None
                 if isinstance(value, str) and value and value != "none":
                     other.setdefault(target, set()).add(value[5:] if value.startswith("name:") else value)
+        for entry in spec.get("requires") or ():
+            need, target = entry.get("need") or {}, entry.get("section")
+            if not target or not need.get("from") or need.get("have"):
+                continue
+            target_resource, _, target_section = target.partition(".")
+            if (target_resource == resource or target_resource not in FAMILIES
+                    or target_section not in FAMILIES[target_resource]["sections"]):
+                continue  # only another family's section names a definition to read
+            for row in rows:
+                if isinstance(row, dict):
+                    for value in derived_targets(need, row):
+                        other.setdefault(target, set()).add(value)
     reads = []
     if profiles:
         reads.append({"kind": "configuration", "resource": "qos_profiles", "section": "config",
@@ -423,7 +448,7 @@ def reference_reads(read_results):
     for target, names in sorted(other.items()):
         resource, _, section = target.partition(".")
         reads.append({"kind": "configuration", "resource": resource, "section": section or "config",
-                      "ids": sorted(names), "meta": {"refresh": REFRESH_VERSION, "references": True}})
+                      "ids": sorted(names, key=str), "meta": {"refresh": REFRESH_VERSION, "references": True}})
     return reads
 
 

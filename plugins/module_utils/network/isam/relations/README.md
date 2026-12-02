@@ -57,6 +57,11 @@ An instance requirement (`"need"` in a `"requires"` entry) states the concrete
 object an instance needs on the device, as `isam_change` derives it from the
 entry itself. Like every rule here it is data, never family knowledge in the
 consumer; the requirement is checked in check mode, offline and before a write.
+A need of the `from` form *without* `have` whose `section` is another family's
+section is also a dependency of a refreshed subtree: `isam_refresh` reads the
+objects it derives (the VLANs a bridge port joins) by exact identity, like the
+profiles the configuration names. Both consumers apply the derivation in one
+place (`topology/needs.py`).
 Step order decides what the call itself provides: an object a step up to the
 needing one (or that step itself — a family orders its parts inside a step)
 brings counts as present, what an earlier step removes is missing for a later

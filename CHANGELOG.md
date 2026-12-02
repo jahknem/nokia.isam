@@ -68,6 +68,20 @@
 - Values the family argspecs mark `no_log` are masked in the result.
 - Design and measurements: `docs/isam-change-design.md`.
 
+### Refresh: the shared definitions now include the VLANs the bridge ports join
+
+- `isam_refresh` closes a subtree over the shared definitions its configuration refers
+  to; it did so for the QoS profiles the entries name and plain `references` options.
+  It now also reads the VLANs the bridge ports join: the forwarding VLAN when the
+  `vlan_id` entry names one, else the VLAN id (live ISAM-LAB-01 2026-12-02, probe
+  P5) — the relations `vlans.config` requires entry of the bridges `port` section, the
+  same rule the `isam_change` requirements check applies. The derivation of the objects
+  a `requires` "need" of the `from` form names moved into one shared helper
+  (`topology/needs.py`) used by both; `relations/` stays pure data.
+- Those VLANs are dependencies of the subtree like the profiles: read by exact identity
+  (`meta.references`), a VLAN not read is a gap (`not_read`), one the device confirms
+  absent is known (`absent`), each read once (`references` outcome).
+
 ### Fix: `isam_ani_onts` renders a threshold the way the device prints it
 
 - The flat read prints `lower-optical-th -28`; the parse keeps the threshold as a number,

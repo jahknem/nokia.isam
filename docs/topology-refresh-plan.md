@@ -124,7 +124,10 @@ Gaps found while porting (not topology code; each its own PR):
   (object, section): present, confirmed absent, or a gap with a reason.
 - **Refresh**: discovery rounds (card → lines → bridge ports → VLAN ports), then the
   configuration reads of every applicable section of every discovered object, then the
-  shared definitions they reference.
+  shared definitions they reference: the QoS profiles the entries name and the VLANs
+  the bridge ports join (the forwarding VLAN when the vlan_id entry names one, else the
+  VLAN id -- the same relations `need` rule the isam_change requirements check applies;
+  read by exact identity, a VLAN not read is a gap, a confirmed absent one is known).
 
 ## Performance: where the time goes and what to change
 
@@ -226,7 +229,10 @@ without a complete refresh.
   (object, section): present, confirmed absent, or a gap with a reason.
 - **Refresh**: discovery rounds (card → lines → bridge ports → VLAN ports), then the
   configuration reads of every applicable section of every discovered object, then the
-  shared definitions they reference.
+  shared definitions they reference: the QoS profiles the entries name and the VLANs
+  the bridge ports join (the forwarding VLAN when the vlan_id entry names one, else the
+  VLAN id -- the same relations `need` rule the isam_change requirements check applies;
+  read by exact identity, a VLAN not read is a gap, a confirmed absent one is known).
 
 ## Performance: where the time goes and what to change
 

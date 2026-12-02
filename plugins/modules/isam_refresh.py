@@ -17,7 +17,9 @@ description:
     object kind of the topology model) in one task on one connection; the context
     read of the card types, the discovery rounds that find every child object, the
     configuration reads of every applicable section of every object, and the reads
-    of the shared definitions that configuration refers to.
+    of the shared definitions that configuration refers to (the QoS profiles its
+    entries name and the VLANs the bridge ports join — the forwarding VLAN where the
+    VLAN entry names one, else the VLAN id).
   - Every applicable (object, section) comes back as C(present), C(absent) (the device
     confirmed it) or a gap with a reason. C(complete) is true only without any gap.
     A gap is never interpreted as empty.
@@ -121,7 +123,10 @@ refresh:
       description: One entry per (object, section) with C(status) present, absent or gap (and C(reason) for a gap).
       type: list
     references:
-      description: The shared definitions read, with their status.
+      description:
+        - The shared definitions read, with their status — the QoS profiles the
+          configuration names and the VLANs the bridge ports join (the forwarding
+          VLAN where the VLAN entry names one, else the VLAN id).
       type: list
     rule_drift:
       description:

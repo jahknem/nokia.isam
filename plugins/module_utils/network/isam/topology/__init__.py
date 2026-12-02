@@ -99,8 +99,9 @@ def export_catalog():
                                      "default": deepcopy(entry["default"])})
             # Sections that must be written before this one (and removed after it).
             # A need either names the target section (a section-level rule) or carries a
-            # "need" (the object an instance of this section requires, as isam_change
-            # derives it: an ancestor kind, or a value of the entry itself).
+            # "need" (the object an instance of this section requires, as topology.needs
+            # derives it for isam_change and the refresh alike: an ancestor kind, or a
+            # value of the entry itself).
             for need in spec.get("requires", ()):
                 target = need.get("section") or "%s.%s" % (resource, section)
                 target_resource, target_section = target.split(".", 1)

@@ -252,7 +252,8 @@ the plan.
 The rules are data: the relations `requires` entries with a `need` (format: relations
 README). `_requirements_preflight` derives, per creating step and instance, the concrete
 required object — the parent of a kind (topology identity rules), a value of the entry
-(`from`/`value`/`else`), the profiles an entry names (`profile_references`) — and asks
+(`from`/`value`/`else`, in the shared `topology/needs.py` which the refresh's
+reference closure applies too), the profiles an entry names (`profile_references`) — and asks
 the device for it, once per family and section, by exact identity (`read.read_one`; the
 read is recorded in `reads` with its reason). Satisfaction rules, all of them tested
 against the device's own behaviour:
