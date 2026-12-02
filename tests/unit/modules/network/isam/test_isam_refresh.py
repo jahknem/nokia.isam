@@ -299,8 +299,16 @@ def _answering(replies):
 
 
 def _comparable(outcome):
-    """An outcome without what depends on the run (times, counters)."""
-    return json.loads(json.dumps(dict((k, v) for k, v in outcome.items() if k not in ("stats",)), sort_keys=True, default=str))
+    """An outcome without what depends on the run: its counters and every read time
+    (``collected_at`` of the discovery records and reads stays in the outcome; two runs
+    cannot have the same clock)."""
+    def strip(value):
+        if isinstance(value, dict):
+            return dict((k, strip(v)) for k, v in value.items() if k != "collected_at")
+        if isinstance(value, list):
+            return [strip(v) for v in value]
+        return value
+    return strip(json.loads(json.dumps(dict((k, v) for k, v in outcome.items() if k not in ("stats",)), sort_keys=True, default=str)))
 
 
 def _multi(monkeypatch, roots, replies):
@@ -365,3 +373,16 @@ def test_roots_and_kind_identity_exclude_each_other(monkeypatch):
     result = run_module(monkeypatch, "isam_refresh", {"roots": [{"kind": "pon", "identity": "1/1/5/1"}],
                                                       "kind": "pon", "identity": "1/1/5/2", "allow_broad_read": True}, answer)
     assert result.get("failed") and sent == [], result
+
+
+
+def test_discovery_records_keep_their_read_time(monkeypatch):
+    # The read time of each discovery record is part of the evidence (when was what
+    # enumerated), in the single and the several-roots form.
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.family_reads import FAMILY_READS
+
+    pons, replies = _two_pons(int(FAMILY_READS[("equipment_onts", "slots")]["min_ids"]) + 2)
+    result, _ = _multi(monkeypatch, [{"kind": "pon", "identity": pons[0]}], replies)
+    alone, _ = _single(monkeypatch, {"kind": "pon", "identity": pons[0]}, replies)
+    for outcome in (result["refreshes"][0], alone["refresh"]):
+        assert outcome["discovery"] and all(record.get("collected_at") for record in outcome["discovery"]), outcome["discovery"][:1]
