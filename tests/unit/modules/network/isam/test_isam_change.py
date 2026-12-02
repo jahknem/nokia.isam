@@ -22,7 +22,9 @@ SRC, DST = "1/1/5/1/3", "1/1/5/2/3"
 MODULES = {
     "ani_onts": "isam_ani_onts", "bridges": "isam_bridges", "equipment_onts": "isam_equipment_onts",
     "ethernet_onts": "isam_ethernet_onts", "interfaces": "isam_interfaces", "ntp_onts": "isam_ntp_onts",
-    "qos_interfaces": "isam_qos_interfaces",
+    "qos_interfaces": "isam_qos_interfaces", "isam_arp_relay": "isam_arp_relay",
+    "isam_dhcp_relay": "isam_dhcp_relay", "isam_equipment": "isam_equipment",
+    "pon_interfaces": "isam_pon_interfaces", "qos_profiles": "isam_qos_profiles",
 }
 
 
@@ -57,17 +59,26 @@ def identities(ont):
 
 class Device(harness.Device):
     """harness.Device that also takes writes: each accepted line becomes configuration
-    (``effects`` adds what the device creates by itself); ``refuse`` rejects a line."""
+    (``effects`` adds what the device creates by itself); ``refuse`` rejects a line.
+    ``full`` answers whole-family reads that match no line as empty (their sections hold
+    nothing) like the harness does for gathered; ``supersede`` prefixes let a written
+    line replace the configuration line of the same node instance instead of appending
+    it (the device keeps one flat line per node instance; attribute updates rewrite it)."""
 
-    def __init__(self, lines, effects=None, refuse=None):
-        super(Device, self).__init__(list(lines))
+    def __init__(self, lines, effects=None, refuse=None, full=(), supersede=()):
+        super(Device, self).__init__(list(lines), full=list(full))
         self.writes, self.effects, self.refuse = [], effects or {}, refuse
+        self.supersede = list(supersede)
 
     def edit_config(self, candidate=None, **kwargs):
         for line in candidate:
             if self.refuse and self.refuse in line:
                 raise Exception("Error : invalid token")
             self.writes.append(line)
+            for prefix in self.supersede:
+                if line.startswith(prefix) and " no " not in line:
+                    self.lines = [old for old in self.lines if not old.startswith(prefix)]
+                    break
             self.lines.append(line)
             for marker, created in self.effects.items():
                 if marker in line:

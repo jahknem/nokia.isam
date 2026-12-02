@@ -20,7 +20,9 @@ config class with that state, as if its module had been called with it. What thi
 * offline (``running_config``, per family the current configuration as ``gathered``
   returns it): the same computation against the given state, without a device. A caller
   computing locally with the same collection version gets exactly what the check computes
-  from the device holding that state;
+  from the device holding that state. Not for ``isam_arp_relay``/``isam_dhcp_relay``:
+  those config classes sit on netcommon's plain ResourceModule (``running_config`` is
+  only read for ``parsed``) and their facts classes always read the connection;
 * a write runs every step through its family's own write path, as the family module
   does: it reads the step's instances as they are after the previous steps (the device
   creates objects itself; an ONT brings its ANI TCA entry, NTP ONT, queues), sends what
@@ -265,24 +267,34 @@ def gather(module, resource, config):
     return data
 
 
+def _kept_items(items, keep, fields):
+    """The data items of the named identities, in the order the identities are named:
+    the family module's targeted read reads one instance after another, in config
+    order, and hands the entries in that order (a family that merges want onto have
+    builds its commands in that order, so an offline have must carry it too)."""
+    out = []
+    for entry in keep:
+        for item in items:
+            if isinstance(item, dict) and dict((name, item.get(name)) for name in fields) == entry:
+                out.append(deepcopy(item))
+                break
+    return out
+
+
 def step_have(resource, data, config):
     """What the family module reads as ``have`` for this step: for a family on targeted
-    writes only the instances the step names (read by identity), else the whole family."""
+    writes only the instances the step names, in the order the step names them (read by
+    identity), else the whole family."""
     if resource not in TARGETED_WRITES:
         return deepcopy(data)
     named = _identities(resource, config)
     sections = _sections(resource)
     if list(sections) == ["config"]:
-        keep = named.get("config") or []
-        fields = read_utils._identity_fields(resource, "config")
-        return [deepcopy(item) for item in (data or []) if isinstance(item, dict)
-                and dict((name, item.get(name)) for name in fields) in keep]
+        return _kept_items(data or [], named.get("config") or [], read_utils._identity_fields(resource, "config"))
     have = read_utils._empty(resource)
     for section in sections:
-        keep = named.get(section) or []
-        fields = read_utils._identity_fields(resource, section)
-        items = [deepcopy(item) for item in read_utils._section_items(data, section)
-                 if isinstance(item, dict) and dict((name, item.get(name)) for name in fields) in keep]
+        items = _kept_items(read_utils._section_items(data, section), named.get(section) or [],
+                            read_utils._identity_fields(resource, section))
         target = have
         parts = section.split(".")
         for part in parts[:-1]:
