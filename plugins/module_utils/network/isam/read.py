@@ -391,13 +391,21 @@ def _error_category(exc):
     return "read_failed"
 
 
+def _error_detail(exc):
+    """Why a read failed, short and single-line: the exception's first line, stripped,
+    at most 200 characters (a device failure says it there; a whole traceback does not)."""
+    text = str(exc).strip()
+    return text.splitlines()[0].strip()[:200] if text else None
+
+
 def read_one(module, read):
     """The result of one read request; never raises for a device or request problem."""
     result = dict(read) if isinstance(read, dict) else {"request": read}
     try:
         request = normalize(read)
     except ReadRequestError as exc:
-        result.update({"status": "error", "error": "invalid_request", "error_detail": str(exc), "collected_at": _now()})
+        result.update({"status": "error", "error": "invalid_request", "error_detail": _error_detail(exc),
+                       "collected_at": _now()})
         return result
     result.update(request)
     ids = request["ids"]
@@ -415,6 +423,9 @@ def read_one(module, read):
     except Exception as exc:  # each read is isolated: one failure never ends the others
         result.update({"status": "error", "error": _error_category(exc), "collected_at": _now(),
                        "unverified_ids": list(ids)})
+        detail = _error_detail(exc)
+        if detail:
+            result["error_detail"] = detail
         return result
 
     if data in (None, "", {}, []) and request["kind"] == "configuration":

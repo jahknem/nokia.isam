@@ -105,6 +105,8 @@ plugin_routing:
       redirect: nokia.isam.isam
     isam_cfm:
       redirect: nokia.isam.isam
+    isam_change:
+      redirect: nokia.isam.isam
     isam_channel_pair_pm:
       redirect: nokia.isam.isam
     isam_cwmp_plt:

@@ -79,7 +79,7 @@ def export_catalog():
     # Option name -> profile type, for the families whose options name profiles.
     profile_references = {resource: dict(FAMILIES[family["profile_references"]]["reference_fields"])
                           for resource, family in sorted(FAMILIES.items()) if family.get("profile_references")}
-    typed_references, creates, created_with, requires = [], {}, [], []
+    typed_references, creates, created_with, requires, unique = [], {}, [], [], []
     for resource, family in sorted(FAMILIES.items()):
         for section, spec in family["sections"].items():
             for field, target in spec.get("references", {}).items():
@@ -98,14 +98,32 @@ def export_catalog():
                                      "prefix": entry["prefix"], "object": entry["object"],
                                      "default": deepcopy(entry["default"])})
             # Sections that must be written before this one (and removed after it).
+            # A need either names the target section (a section-level rule) or carries a
+            # "need" (the object an instance of this section requires, as topology.needs
+            # derives it for isam_change and the refresh alike: an ancestor kind, or a
+            # value of the entry itself).
             for need in spec.get("requires", ()):
-                target_resource, target_section = need["section"].split(".", 1)
+                target = need.get("section") or "%s.%s" % (resource, section)
+                target_resource, target_section = target.split(".", 1)
                 if target_section not in FAMILIES[target_resource]["sections"]:
-                    raise ValueError("%s.%s requires the unknown section %s" % (resource, section, need["section"]))
+                    raise ValueError("%s.%s requires the unknown section %s" % (resource, section, target))
                 requires.append({"resource": resource, "section": section,
                                  "target_resource": target_resource, "target_section": target_section,
                                  "target_kind": need.get("kind"), "source_kind": need.get("for"),
-                                 "evidence": need["evidence"]})
+                                 "need": deepcopy(need.get("need")), "evidence": need["evidence"]})
+            # A field the device takes once per scope instance (relations README);
+            # isam_change checks such a rule against the device before writing.
+            for entry in spec.get("unique", ()):
+                unique.append({"resource": resource, "section": section, "field": entry["field"],
+                               "scope": entry["scope"], "evidence": entry["evidence"]})
+    # The object an ancestor-form need requires is created by the section that creates that
+    # object kind: that section, not the requiring one, is the write-order edge's target.
+    for row in requires:
+        need = row["need"]
+        if need and need.get("ancestor") and not need.get("from"):
+            creator = creates.get(need["ancestor"])
+            if creator:
+                row["target_resource"], row["target_section"] = creator["resource"], creator["section"]
     return {"schema_version": SCHEMA_VERSION, "bindings": deepcopy(bindings), "objects": objects,
             "relationships_exhaustive": False,
             # TARGETED_GATHER covers access-side resource families, not every
@@ -119,6 +137,7 @@ def export_catalog():
             "creates": creates,
             "created_with": created_with,
             "requires": requires,
+            "unique": unique,
             "global_resources": list(scopes.GLOBAL_RESOURCES),
             "global_settings": deepcopy(scopes.GLOBAL_SETTINGS),
             "section_scopes": {"%s.%s" % key: value for key, value in sorted(section_scope.items())},

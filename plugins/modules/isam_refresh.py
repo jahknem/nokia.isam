@@ -11,13 +11,24 @@ __metaclass__ = type
 DOCUMENTATION = """
 ---
 module: isam_refresh
-short_description: Refresh one ONT, PON or card of an ISAM in one task, every part proven present, absent or a named gap
+short_description: Refresh one or several ONTs, PONs or cards of an ISAM in one task, every part proven present, absent or a named gap
 description:
   - Runs the whole topology refresh of one object (an ONT, a PON, a card, or another
     object kind of the topology model) in one task on one connection; the context
     read of the card types, the discovery rounds that find every child object, the
     configuration reads of every applicable section of every object, and the reads
-    of the shared definitions that configuration refers to.
+    of the shared definitions that configuration refers to (the QoS profiles its
+    entries name and the VLANs the bridge ports join — the forwarding VLAN where the
+    VLAN entry names one, else the VLAN id).
+  - With I(roots), several objects (several PONs, several ONTs) are refreshed in one
+    task, in the given order, on one connection; C(refreshes) then holds one outcome
+    per root, each exactly what a call with that root alone returns. All roots share
+    the run's reply cache, so a command several roots need (the device-wide ONT slot
+    and UNI family reads above all) goes to the device once. Every root is checked
+    before any command. The top-level I(stats) counts the whole task (total seconds
+    and the commands sent to the device, every shared command once), while each
+    root's own I(stats) counts what that root used, replies taken from the cache
+    included.
   - Every applicable (object, section) comes back as C(present), C(absent) (the device
     confirmed it) or a gap with a reason. C(complete) is true only without any gap.
     A gap is never interpreted as empty.
@@ -26,7 +37,7 @@ description:
     every line of a card). The bridge port and VLAN ports of up to 32 UNIs are read
     from each UNI's own bridge configuration instead (scoped, no device-wide table).
   - A section the measured read plan marks as cheaper to read as a whole family (a
-    few small families, and interface ports from 40 instances) is read once with
+    few small families, and interface ports from 400 instances) is read once with
     C(flat detail) for all its instances. Presence comes from the family's parser,
     absence only from a complete reply that names no line of the instance; every other
     instance is read targeted. Sections no read can show are not read and named as
@@ -39,14 +50,37 @@ version_added: "1.0.0"
 author: Jan Kühnemund (@jahknem)
 options:
   kind:
-    description: Object kind of the root of the refresh.
+    description:
+      - Object kind of the root of the refresh; given together with I(identity), as
+        the one-root form of this module (I(roots) is the several-roots form).
     type: str
-    required: true
     choices: [pon, ont, ont_slot, uni, card, xdsl_line, ethernet_port, bonding_group, lag]
   identity:
-    description: Canonical identity of the root, for example C(1/1/5/1/3) (ONT) or C(lt:1/1/3) (card).
+    description:
+      - Canonical identity of the root, for example C(1/1/5/1/3) (ONT) or C(lt:1/1/3) (card);
+        given together with I(kind).
     type: str
-    required: true
+  roots:
+    description:
+      - Several roots to refresh in one task, in the given order; mutually exclusive with
+        I(kind) and I(identity). Every root is checked before any command (its identity
+        decodes, no root twice, at least one root).
+      - The run shares one connection and one reply cache, so a command several roots need
+        goes to the device once; each root's outcome is what a call with that root alone
+        returns (see C(refreshes)).
+    type: list
+    elements: dict
+    suboptions:
+      kind:
+        description: Object kind of this root.
+        type: str
+        required: true
+        choices: [pon, ont, ont_slot, uni, card, xdsl_line, ethernet_port, bonding_group, lag]
+      identity:
+        description: Canonical identity of this root.
+        type: str
+        required: true
+    version_added: "1.4.0"
   sections:
     description:
       - Read only these configuration sections, as C(resource) (all its sections) or
@@ -100,12 +134,22 @@ EXAMPLES = """
     sections: [qos_interfaces]
     allow_broad_read: true
   register: ont_qos
+
+- name: Refresh two PONs in one task (shared commands go to the device once)
+  nokia.isam.isam_refresh:
+    roots:
+      - kind: pon
+        identity: 1/1/5/1
+      - kind: pon
+        identity: 1/1/5/2
+    allow_broad_read: true
+  register: two_pons
 """
 
 RETURN = """
 refresh:
-  description: The refresh outcome.
-  returned: always
+  description: The refresh outcome; the one-root form (I(kind) and I(identity)).
+  returned: when I(roots) is not used
   type: dict
   contains:
     complete:
@@ -121,7 +165,10 @@ refresh:
       description: One entry per (object, section) with C(status) present, absent or gap (and C(reason) for a gap).
       type: list
     references:
-      description: The shared definitions read, with their status.
+      description:
+        - The shared definitions read, with their status — the QoS profiles the
+          configuration names and the VLANs the bridge ports join (the forwarding
+          VLAN where the VLAN entry names one, else the VLAN id).
       type: list
     rule_drift:
       description:
@@ -135,7 +182,9 @@ refresh:
       description: Sections and child kinds the card-type rules exclude, with the reason.
       type: list
     gaps:
-      description: Everything that kept the refresh incomplete, each with a reason.
+      description:
+        - Everything that kept the refresh incomplete, each with a reason. The gap of
+          a failed read also carries its short reason (C(error_detail), from the read).
       type: list
     sections_requested:
       description: >-
@@ -153,6 +202,26 @@ refresh:
     reads:
       description: The configuration read results (see isam_read), when I(return_data) is true.
       type: list
+refreshes:
+  description:
+    - One outcome per root of I(roots), in the given order, each exactly what a single
+      call with that root returns — the same structure as R(refresh), its own C(root)
+      and C(stats) included. The root's own C(stats) counts what that root used, also
+      the replies it took from the run's cache; what went to the device is in the
+      top-level C(stats).
+  returned: when I(roots) is used
+  type: list
+  elements: dict
+  version_added: "1.4.0"
+stats:
+  description:
+    - Statistics of the whole task — C(seconds) it took and C(commands_sent), the
+      commands that went to the device. Every command several roots shared is
+      counted once there, while every root's own C(stats) counts it as the root
+      used it.
+  returned: when I(roots) is used
+  type: dict
+  version_added: "1.4.0"
 """
 
 from ansible.module_utils.basic import AnsibleModule
@@ -163,22 +232,29 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.i
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.refresh_run import (
     RefreshNotConverged,
     run,
+    run_roots,
 )
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.refresh import wanted_sections
+
+ROOT_KINDS = ["pon", "ont", "ont_slot", "uni", "card", "xdsl_line", "ethernet_port", "bonding_group", "lag"]
 
 
 def main():
     module = AnsibleModule(
         argument_spec=dict(
-            kind=dict(type="str", required=True,
-                      choices=["pon", "ont", "ont_slot", "uni", "card", "xdsl_line", "ethernet_port",
-                               "bonding_group", "lag"]),
-            identity=dict(type="str", required=True),
+            kind=dict(type="str", choices=ROOT_KINDS),
+            identity=dict(type="str"),
+            roots=dict(type="list", elements="dict", options=dict(
+                kind=dict(type="str", required=True, choices=ROOT_KINDS),
+                identity=dict(type="str", required=True))),
             sections=dict(type="list", elements="str"),
             allow_broad_read=dict(type="bool", default=False),
             return_data=dict(type="bool", default=False),
             enumeration=dict(type="str", choices=["source", "auto", "probed"], default="source"),
         ),
+        required_together=[("kind", "identity")],
+        required_one_of=[("kind", "roots")],
+        mutually_exclusive=[("kind", "roots"), ("identity", "roots")],
         supports_check_mode=True,
     )
     params = module.params
@@ -186,15 +262,26 @@ def main():
         wanted_sections(params["sections"])
     except ValueError as exc:
         module.fail_json(msg=str(exc), changed=False)
+    if params["roots"] is not None and not params["roots"]:
+        module.fail_json(msg="roots must name at least one root", changed=False)
     # One connection for the whole refresh: reads and discovery sources share it.
     module._connection = get_resource_connection(module)
     try:
-        outcome = run(module, (params["kind"], params["identity"]), sections=params["sections"],
-                      allow_broad_read=params["allow_broad_read"], data=params["return_data"],
-                      enumeration=params["enumeration"])
-    except (UnknownIdentity, RefreshNotConverged) as exc:
+        if params["roots"]:
+            # Several roots in one task, on one connection and one reply cache.
+            outcomes, task_stats = run_roots(
+                module, [(root["kind"], root["identity"]) for root in params["roots"]],
+                sections=params["sections"], allow_broad_read=params["allow_broad_read"],
+                data=params["return_data"], enumeration=params["enumeration"])
+        else:
+            outcomes, task_stats = [run(module, (params["kind"], params["identity"]),
+                                        sections=params["sections"], allow_broad_read=params["allow_broad_read"],
+                                        data=params["return_data"], enumeration=params["enumeration"])], None
+    except (UnknownIdentity, RefreshNotConverged, ValueError) as exc:
         module.fail_json(msg=str(exc), changed=False)
-    module.exit_json(changed=False, refresh=outcome)
+    if task_stats is None:
+        module.exit_json(changed=False, refresh=outcomes[0])
+    module.exit_json(changed=False, refreshes=outcomes, stats=task_stats)
 
 
 if __name__ == "__main__":

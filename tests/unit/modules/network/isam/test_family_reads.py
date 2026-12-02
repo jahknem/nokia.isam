@@ -270,3 +270,12 @@ def test_spinner_frames_after_the_echo_are_understood():
     reply = "%s-\\|/-\\|/ \nconfigure interface port xdsl-line:1/1/3/1 admin-up\n%s\n" % (entry["command"], END)
     assert family_reads.understood(reply, entry)
     assert not family_reads.understood(reply.replace("-\\|/-\\|/ ", "-garbage"), entry)
+
+
+
+def test_interface_ports_of_one_pon_are_read_targeted_on_a_large_msan():
+    # ISAM-HOST-01 2026-12-02 (AWX job, read only): the family read 'info configure interface
+    # port detail flat' took 88 s (1280 ONTs with their UNIs and VLAN ports), against about
+    # 0.28 s per targeted id: break-even about 314 ids, times 1.25 as for the ONT families.
+    # A full PON (17 ONTs, 101 interface ids) is read targeted.
+    assert FAMILY_READS[("interfaces", "config")]["min_ids"] >= 400

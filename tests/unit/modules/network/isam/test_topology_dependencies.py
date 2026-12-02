@@ -60,6 +60,11 @@ def test_every_edge_has_its_reason():
         ("qos_interfaces.config:ont", "equipment_onts.slots:ont_slot"),   # ds-queue-sharing, errors 58/59
         ("qos_interfaces.config:ont", "qos_interfaces.config:vlan_port"),  # us-vlanport-queue, errors 117/119
         ("qos_interfaces.config:ont", "qos_interfaces.config:uni"),        # us-queue-sharing, error 81
+        # Instance requirements (P1, P2, P7 live 2026-12-02): the parent ONT before its slot and
+        # its own QoS entry, the profiles an ONT's QoS entry names before it.
+        ("equipment_onts.interfaces:ont", "equipment_onts.slots:ont_slot"),
+        ("equipment_onts.interfaces:ont", "qos_interfaces.config:ont"),
+        ("qos_profiles.config:definition", "qos_interfaces.config:ont"),
     }
     assert "277" in requires[("qos_interfaces.config:uni", "bridges.port:bridge_port")]
 

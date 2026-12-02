@@ -97,9 +97,13 @@ def test_vlans_are_written_before_any_port_joins_them_and_removed_after():
             for r in catalog["requires"]] == [
         ("bridges", "port", "vlans", "config", None, None),
         ("bridges", "port", "qos_interfaces", "config", "uni", None),
+        ("equipment_onts", "slots", "equipment_onts", "interfaces", None, None),   # the parent ONT (need: ancestor)
         ("equipment_onts", "slots", "qos_interfaces", "config", "ont", None),
+        ("qos_interfaces", "config", "equipment_onts", "interfaces", None, "ont"),  # the parent ONT (need: ancestor)
+        ("qos_interfaces", "config", "qos_profiles", "config", None, "ont"),       # the profiles it names
         ("qos_interfaces", "config", "qos_interfaces", "config", "ont", "vlan_port"),
         ("qos_interfaces", "config", "qos_interfaces", "config", "ont", "uni"),
+        ("qos_profiles", "config", "qos_profiles", "config", None, None),          # profile chains
     ]
     assert all(r["evidence"] for r in catalog["requires"])
     assert catalog["section_models"]["vlans.config"]["model"] == "device_settings"

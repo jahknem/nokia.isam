@@ -1,5 +1,138 @@
 # Changelog
 
+## 1.4.0
+
+### New module `isam_change`: several families of one MSAN in one call, in the device's order
+
+- The resource-module contract for several families at once: `state` (merged, replaced,
+  deleted) and `config` with, per family, exactly that family's `config`; or several
+  such operations in one call (`operations`), run in the order given. Each family's part
+  runs through that family's own config class with that state.
+- The order across families comes from `topology.write_order.write_steps` (creation in
+  write order, removal in reverse); a family with parts on several levels is one step per
+  level. Supported: `ani_onts`, `bridges`, `equipment_onts`, `ethernet_onts`,
+  `interfaces`, `isam_arp_relay`, `isam_dhcp_relay`, `isam_equipment`, `ntp_onts`,
+  `pon_interfaces`, `qos_interfaces`, `qos_profiles`.
+- Check mode reads every instance a step names once per family (the targeted reads of
+  `gathered`; families compared against the whole family, whole), then computes every step
+  against that read offline, so the commands equal those of the family modules called one
+  by one (pinned step by step: for a move of an ONT and for every supported family in each
+  of `merged`, `replaced` and `deleted`), with each instance read once instead of once per
+  step.
+- Offline with `running_config` (per family the configuration as `gathered` returns it):
+  the same computation against the given state, no device access, nothing sent; the action
+  plugin runs it without opening the connection. A caller computing locally with the same
+  collection version gets what check mode gets from a device holding that state (pinned
+  per family and state). A call naming a family without offline action states
+  (`isam_arp_relay`, `isam_dhcp_relay` — their modules take `running_config` for
+  `parsed` only) is refused before anything is computed, naming the families.
+- A write runs every step through its family's own write path, as the family module does:
+  against the device as it is after the previous steps (the device creates an ONT's ANI
+  and NTP entries itself, so a later step can have less to send), with its write
+  verification. After a failed step the later steps are not run (pinned: a created
+  profile, a removed ONT with the `equipment_onts` shutdown verification, a replaced
+  field — same commands per step, same device after the write as the family modules).
+- Device rules the topology catalog declares (relations `unique`: the device takes a field
+  once per scope; known today: an ONT serial number within its PON, live ISAM-LAB-01
+  2026-12-02, GPON MGT error 225) are checked before anything is computed, in every path:
+  read once whole, offline against the given state, and an entry naming a value another
+  ONT of the same PON already has — on the device or put there by an earlier entry of the
+  same call — is refused, naming that ONT and carrying the rule's evidence (pinned:
+  refused in check mode and before any write, accepted across PONs and after a step that
+  removes the holder, a create-before-its-delete move stays refused, no pre-check read
+  for a call that names no serial, the pre-check read counted once in `reads`).
+- What the steps require on the device (relations `requires` entries with a `need`: a
+  created entry's parent ONT, the VLAN a bridge port joins (its forwarding VLAN where one
+  is named), the QoS profiles the entries name (the profile chains by analogy with probe
+  P7, not separately probed), the UNI
+  entry carrying the upstream bandwidth the attach needs; live ISAM-LAB-01 2026-12-02,
+  AWX jobs) is checked for every step at once before anything is computed,
+  in check mode, offline and before a write. Required objects are read once per family and
+  section by exact identity (the read carries its reason in `reads`); step order decides
+  what the call itself provides — an object a step up to the needing one (or that step
+  itself) brings counts as present, one an earlier step removes is missing for the later
+  step, and one only a later step brings (and the device lacks) is missing too: with
+  `operations` the caller's step order is the device order, while `state`+`config` orders
+  the parts so the creator comes first; an
+  entry the device already has is not
+  re-attached, and a gated rule (the UNI bandwidth entry: only where the device has the
+  ONT) is applied only with its gate confirmed open. The failed result lists `missing`:
+  every missing object once however many steps and instances need it, with `needed_by`
+  (step, resource, instance) and the rule's evidence, the msg naming each once with how
+  many need it; the needing steps are failed with their own `missing`, the other steps
+  computed as usual in check mode and offline, a write sends nothing at all and lists the
+  same. Offline the given state is the device; a step whose own parent object lives in a
+  family the state does not give is refused by name (no device is ever read). What went
+  unchecked (offline a family the state does not give, on the device a read that failed)
+  is named in `warnings`, never passed over in silence.
+- Values the family argspecs mark `no_log` are masked in the result.
+- Design and measurements: `docs/isam-change-design.md`.
+
+### Refresh: the shared definitions now include the VLANs the bridge ports join
+
+- `isam_refresh` closes a subtree over the shared definitions its configuration refers
+  to; it did so for the QoS profiles the entries name and plain `references` options.
+  It now also reads the VLANs the bridge ports join: the forwarding VLAN when the
+  `vlan_id` entry names one, else the VLAN id (live ISAM-LAB-01 2026-12-02, probe
+  P5) — the relations `vlans.config` requires entry of the bridges `port` section, the
+  same rule the `isam_change` requirements check applies. The derivation of the objects
+  a `requires` "need" of the `from` form names moved into one shared helper
+  (`topology/needs.py`) used by both; `relations/` stays pure data.
+- Those VLANs are dependencies of the subtree like the profiles: read by exact identity
+  (`meta.references`), a VLAN not read is a gap (`not_read`), one the device confirms
+  absent is known (`absent`), each read once (`references` outcome). The entries of the
+  requiring section are taken the way `isam_read` hands them — the family's facts, one
+  instance list per section (ISAM-HOST-01 2026-12-02: a real `bridges.port` read returns
+  `{"port": [...]}`, not a bare list) — for the `references` options and the `need`
+  rules alike.
+
+### `isam_refresh`: several roots in one task
+
+- New option `roots`: a list of `{kind, identity}` objects (the same kind choices as
+  `kind`) refreshes several objects — several PONs, several ONTs — in one task, in the
+  given order, on one connection. `roots` and `kind`/`identity` are mutually exclusive
+  (exactly one form; `kind` and `identity` stay required together); every root is
+  checked before any command (its identity decodes, no root twice, at least one root).
+  With `roots` the result is `refreshes`: one outcome per root, each exactly what a
+  call with that root alone returns (its own `root` and `stats` included); the
+  single-root result `refresh` is unchanged. The API baseline records the new option
+  and the now-conditional `kind`/`identity`.
+- All roots share the run's reply cache, the discovery source cache and the family-read
+  cache, so a command several roots need — the device-wide ONT slot and UNI family
+  reads above all (~10 s and ~27 s on a 1280-ONT MSAN) — goes to the device once; a
+  command that failed is not retried root after root. The freshness window is the
+  whole task: a reply read for an earlier root serves the later roots. Per-root stats
+  stay per-root (a root served from the cache reports the sources it read or reused);
+  the new top-level `stats` counts the whole task (`seconds`, and `commands_sent` with
+  every shared command counted once).
+
+### Reads: a failed read says why
+
+- `isam_read`/`read.read_one` ended a failed read with `error: read_failed` and nothing
+  else (ISAM-HOST-01 2026-12-02, AWX job, read only: a PON refresh lost 489 sections to
+  `read_read_failed` with no reason anywhere). A failed read now keeps `error_detail`:
+  the exception's first line, stripped, at most 200 characters. The refresh copies it
+  into the gap entries of that read's ids, so a `read_read_failed` gap names the
+  failure (e.g. `command timeout triggered, timeout value is 30 secs.`).
+
+### Refresh: interface ports stay targeted on a large MSAN
+
+- The family read of interface ports (`info configure interface port detail flat`, used
+  from `min_ids` ids of one refresh) was taken from 40 instances; that threshold came
+  from a smaller MSAN (13.5 s). ISAM-HOST-01 2026-12-02 (AWX job, read only): the same
+  read took 88 s (1280 ONTs with their UNIs and VLAN ports) against about 0.28 s per
+  targeted id — break-even about 314 ids, times 1.25 as for the ONT families: from 400.
+  A full PON (17 ONTs, 101 interface ids) is read targeted.
+
+### Fix: `isam_ani_onts` renders a threshold the way the device prints it
+
+- The flat read prints `lower-optical-th -28`; the parse keeps the threshold as a number,
+  so a value read as `-28` was rendered back as `-28.0` (live, ISAM-LAB-01,
+  2026-12-02). The template now renders whole numbers without the `.0` tail (`-28`) and
+  keeps real fractions (`-25.5`); parse -> render -> parse is stable and a create sends
+  the value exactly as the device prints it. The comparison was already numeric, so
+  idempotence and write verification are unchanged.
+
 ## 1.3.1
 
 ### Fix: `isam_ethernet_onts` admin-state down is the unprinted default

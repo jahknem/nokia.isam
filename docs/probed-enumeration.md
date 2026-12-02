@@ -1,6 +1,6 @@
 # Probed enumeration: expected children, each confirmed by its own read (design)
 
-Status: implemented (opt-in, `enumeration`), live equivalence pending. Read-only evidence from ISAM-HOST-01 (FX-8, GPON, 1281
+Status: implemented (opt-in, `enumeration`), live equivalence shown on ISAM-HOST-01 and the lab (2026-12-02, Rollout step 2). Read-only evidence from ISAM-HOST-01 (FX-8, GPON, 1281
 ONTs) and ISAM-LAB-01 (lab: GPON fglt-b, xDSL ndlt-f, Ethernet nelt-b, vectoring
 ndps-c), 2026-11-29. Revised after an independent review against `origin/main`.
 
@@ -237,6 +237,23 @@ ISAM-HOST-01; FLO has no such cards). PON → ONT reads are scoped at about 0.5 
 share the budget. For a whole MSAN the budget falls back to the source, which keeps
 complete-source semantics.
 
+### Measured: whole PON refresh, ISAM-HOST-01, 2026-12-02 (read only)
+
+`isam_refresh` (`feature/isam-change` @ 578b529b), one job per run, AWX job-406481.
+Every run complete except the VLAN-port DHCP relay sections no read can show
+(`not_observable`); the shared definitions include the bridge ports' VLANs.
+
+| Root | Objects / sections | `source` | `probed` |
+| --- | --- | --- | --- |
+| PON 1/1/7/14 (17 ONTs) | 135 / 673, 20 profiles, 6 VLANs | 90.7 s on the device (96 s task) | 67.4 s (73 s task) |
+| PON 1/1/1/1 (13 ONTs) | 102 / 507, 20 profiles, 4 VLANs | 78.2 s | - |
+| ONT 1/1/7/14/1 | 8 / 40, 6 profiles, 4 VLANs | 32.9 s | - |
+
+Most of a PON's time is fixed per refresh (the ONT slot and UNI family reads, about 10 s
+and 27 s on this MSAN; `probed` replaces the UNI one); each further ONT adds about 2-3 s.
+Before the interface-port family read was raised to 400 ids (`family_reads.py`), the same
+PON read the whole interface family (88 s) and every targeted read after it failed.
+
 ## Not in scope
 
 - `show interface stack`: for bare line and LAG addresses only the stack's typed lower
@@ -254,6 +271,16 @@ complete-source semantics.
    including ndps-c, a non-ethernet ONT slot if the lab has one, and a planned slot
    without a board if available): for every card and ONT slot, the probed children
    equal the whole-source children. Measure the per-probe time.
+   **Done 2026-12-02** (read only, `isam_refresh` with every card of the MSAN as `roots`,
+   sections chosen so discovery reaches every probed child kind: `ethernet_onts`,
+   `xdsl_lines`, `ethernet_line`, `xdsl_bonding`, `link_agg`; one job per mode):
+   - Lab, ISAM-LAB-01 (ndps-c, ndlt-f, fglt-b, nelt-b; AWX job source / 406501
+     probed): every card's objects identical (1, 97, 47, 73), no rule drift, no gaps;
+     35.3 s / 36.3 s on the device.
+   - ISAM-HOST-01 (eight GPON cards, 1281 ONTs; AWX job source / 406512 probed): every
+     card's objects identical (3977 in all, 410-560 per card), no rule drift, no gaps;
+     294.3 s / 237.7 s on the device, the saving being the device-wide
+     `show interface port` (the first card 128.3 s / 61.6 s, the others alike).
 3. the caller accepts `DISCOVERY_VERSION` 2 and `probed`, and runs a periodic full read
    (`source`) that surfaces `rule_drift`.
 4. Only then consider `auto` as the default.

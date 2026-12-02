@@ -573,3 +573,16 @@ def test_discovery_evidence_separates_live_verified_from_documented():
     assert evidence_for("ont", "uplink") is None
     assert evidence_for("card", "channel_pair") == "documented"
     assert evidence_for("bridge_port", "vlan_port") == "live_verified"
+
+
+def test_a_device_rule_that_a_field_is_unique_per_scope_is_exported():
+    """The catalog carries the device rules of the relations files (README:
+    "unique") so a consumer (isam_change) checks them from the data, not from
+    knowledge of a family. The one known today: an ONT serial once per PON."""
+    entries = export_catalog()["unique"]
+    assert [dict((k, v) for k, v in entry.items() if k != "evidence") for entry in entries
+            if entry["resource"] == "equipment_onts"] == [
+        {"resource": "equipment_onts", "section": "interfaces", "field": "sernum", "scope": "pon"}]
+    for entry in entries:
+        assert set(entry) == {"resource", "section", "field", "scope", "evidence"}
+        assert entry["evidence"], entry  # a rule without evidence does not belong in the catalog

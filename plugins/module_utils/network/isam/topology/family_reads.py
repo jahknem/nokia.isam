@@ -40,8 +40,9 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.targeted i
 # detail for a default-only instance). Family flat detail, production: pae port 2.1 s
 # (17 KB), efm-oam interface 1.5 s (20 KB), xdsl imp-noise-sensor 2.4 s (59 KB, both
 # ends), l2cp user-port and pppoe-client interface 0.9 s (header only), interface port
-# 13.5 s (210 KB); qos interface 98.5 s (1 MB, targeted stays cheaper).
-# min_ids: from how many instances of one refresh the family read is cheaper.
+# 13.5 s (210 KB); qos interface 98.5 s (1 MB, targeted stays cheaper). The interface
+# port figure was a smaller MSAN: on ISAM-HOST-01 (1280 ONTs) the same read took 88 s, see
+# the entry. min_ids: from how many instances of one refresh the family read is cheaper.
 FAMILY_READS = {
     ("isam_system_security", "pae.ports"): {
         "command": "info configure system security pae port flat detail",
@@ -62,8 +63,13 @@ FAMILY_READS = {
         "command": "info configure pppoe-client interface flat detail",
         "prefix": "configure pppoe-client interface", "min_ids": 4},
     ("interfaces", "config"): {
+        # ISAM-HOST-01 2026-12-02 (AWX job, read only): 'info configure interface port
+        # detail flat' took 88 s (1280 ONTs with their UNIs and VLAN ports), against
+        # about 0.28 s per targeted id: break-even about 314 ids, times 1.25 as for the
+        # ONT families. The 13.5 s above was a smaller MSAN; a full PON (17 ONTs, 101
+        # interface ids) stays targeted.
         "command": "info configure interface port detail flat",
-        "prefix": "configure interface port", "min_ids": 40},
+        "prefix": "configure interface port", "min_ids": 400},
 }
 
 # The ONT families. Measured read-only on ISAM-HOST-01 (FX-8, 1281 ONTs, 1280 UNIs) 2026-11-29:
