@@ -26,7 +26,9 @@ Three parts:
   Positive counterparts pin that the check does not refuse what the device has or what
   the call creates first. An object an earlier step of the same call removes is missing
   for a later step, and what cannot be checked (offline: a family the given state does not
-  give) is never passed over in silence: a warning names it (strict xfail until then).
+  give) is never passed over in silence: a warning names it. With ``operations`` the
+  caller's order is the device order: an object a later step first creates is missing for
+  an earlier one.
 """
 import json
 import re
@@ -40,7 +42,6 @@ from . import targeted_harness as harness
 from .test_isam_change import DST, Device, _run, run_change
 
 UNI = DST + "/1/1"
-GAP = pytest.mark.xfail(strict=True, reason="requirements check: open review finding")
 
 
 # --- order ----------------------------------------------------------------------------------
@@ -424,7 +425,6 @@ def test_offline_names_a_requirement_the_given_state_cannot_answer(monkeypatch):
     assert any("vlans" in w and "running_config" in w for w in _warnings(result)), result
 
 
-@GAP
 @pytest.mark.parametrize("check_mode", [True, False])
 def test_an_ont_a_later_operation_creates_does_not_count_for_an_earlier_slot(monkeypatch, check_mode):
     # With operations the caller's order is the device order: the slot step runs before the
