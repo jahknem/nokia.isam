@@ -355,6 +355,18 @@ The caller decides the behaviour per call, as with the family modules:
    ONT of one PON with the same serial stay refused, a call naming no serial does no
    pre-check read, and the pre-check read counts once in `reads`
    (`test_isam_change_families.py`).
+1d. **Live, requirements check, ISAM-LAB-01, 2026-12-02** (done; `feature/isam-change`
+   @ 1318ddd5, test playbook, AWX job-406440, free place 1/1/5/3/9, the full read before
+   and after empty there). Check mode: a slot without its ONT lists the ONT as missing;
+   one call with a slot and the ONT's QoS entry on that absent ONT (naming an absent
+   scheduler-node profile) plus an NTP entry of an existing ONT lists the ONT once
+   (needed by 2 instances) and the profile, and still computes the NTP step; two bridge
+   ports joining the absent VLAN 3999 and a forwarding VLAN 3998 list 3999 once (needed by
+   2 instances) and 3998, not the plain id 10; `operations` with the slot before its ONT
+   lists the ONT as needed by step 0; a full provisioning of the place (ONT, slot, UNI,
+   QoS with existing profiles, bridge port 10 via 710) passes with nothing missing. Write:
+   the slot without its ONT is refused with the same list and nothing sent; ONT, slot and
+   the ONT's QoS entry are written and accepted, then removed. Every job 13-18 s.
 2. **the caller playbook tests** with a fixture module in place of `isam_change`.
 3. **Live, check only, ISAM-LAB-01**: the same change set with the old playbook and the
    new one; identical lines per step; time of both.
