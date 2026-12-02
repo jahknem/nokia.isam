@@ -37,7 +37,7 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam import cha
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.dependencies import dependency_graph
 
 from . import targeted_harness as harness
-from .test_isam_change import DST, Device, run_change
+from .test_isam_change import DST, Device, _run, run_change
 
 UNI = DST + "/1/1"
 GAP = pytest.mark.xfail(strict=True, reason="requirements check: open review finding")
@@ -182,11 +182,11 @@ def test_a_vlan_before_the_uni_bandwidth_is_refused_by_that_device(monkeypatch):
 
 
 def test_the_same_calls_in_the_wrong_order_are_refused_by_that_device(monkeypatch):
-    # The control: the slot before its ONT. If this passed, the device would not enforce anything.
+    # The control: the slot before its ONT, straight through the family module (isam_change
+    # refuses that order itself, see below). If this passed, the device would not enforce anything.
     device = RuleDevice(VLAN_LINES + PROFILE_LINES)
-    wrong = [{"state": "merged", "config": {"equipment_onts": {"slots": ont_with_uni()["equipment_onts"]["slots"]}}},
-             {"state": "merged", "config": {"equipment_onts": {"interfaces": ont_with_uni()["equipment_onts"]["interfaces"]}}}]
-    result = run_change(monkeypatch, {"operations": wrong}, device, check_mode=False)
+    result = _run(monkeypatch, "isam_equipment_onts",
+                  {"state": "merged", "config": {"slots": ont_with_uni()["equipment_onts"]["slots"]}}, device, False)
     assert result.get("failed") and "invalid ONT ifIndex" in result["msg"], result
 
 
@@ -400,7 +400,6 @@ def _warnings(result):
     return list(result.get("warnings") or []) + [w for step in result.get("steps") or [] for w in step.get("warnings") or []]
 
 
-@GAP
 @pytest.mark.parametrize("check_mode", [True, False])
 def test_an_ont_an_earlier_step_removes_is_missing_for_a_later_slot(monkeypatch, check_mode):
     # The device has the ONT, but the call removes it before a slot is planned under it: the
@@ -414,7 +413,6 @@ def test_an_ont_an_earlier_step_removes_is_missing_for_a_later_slot(monkeypatch,
     assert [need["step"] for need in ont["needed_by"]] == [1], ont
 
 
-@GAP
 def test_offline_names_a_requirement_the_given_state_cannot_answer(monkeypatch):
     # the caller's preview gives only some families: the VLAN a port joins cannot be checked without
     # the vlans family. Nothing is reported missing that nobody saw, but the result says what
@@ -424,3 +422,17 @@ def test_offline_names_a_requirement_the_given_state_cannot_answer(monkeypatch):
     result = run_change(monkeypatch, {"state": "merged", "config": BRIDGE_ONLY, "running_config": running}, NoDevice())
     assert not _missing(result), result
     assert any("vlans" in w and "running_config" in w for w in _warnings(result)), result
+
+
+@GAP
+@pytest.mark.parametrize("check_mode", [True, False])
+def test_an_ont_a_later_operation_creates_does_not_count_for_an_earlier_slot(monkeypatch, check_mode):
+    # With operations the caller's order is the device order: the slot step runs before the
+    # ONT exists, so the device would refuse it (P1). The check says so instead of sending.
+    device = RuleDevice([])
+    wrong = [{"state": "merged", "config": {"equipment_onts": {"slots": ont_with_uni()["equipment_onts"]["slots"]}}},
+             {"state": "merged", "config": {"equipment_onts": {"interfaces": ont_with_uni()["equipment_onts"]["interfaces"]}}}]
+    result = run_change(monkeypatch, {"operations": wrong}, device, check_mode=check_mode)
+    _refused_for(result, "equipment_onts", lambda id: id == DST, device)
+    ont = [m for m in _missing(result) if m["resource"] == "equipment_onts"][0]
+    assert [need["step"] for need in ont["needed_by"]] == [0], ont
