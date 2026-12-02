@@ -265,3 +265,103 @@ def test_the_ont_slot_node_is_read_once_for_discovery_and_the_slots_family_read(
     assert not [c for c in sent if c.startswith("info configure equipment ont slot ") and c != ONT_SLOT_SOURCE]
     slots = [s for s in result["refresh"]["sections"] if (s["resource"], s["section"]) == ("equipment_onts", "slots")]
     assert len(slots) == len(unis) and {s["status"] for s in slots} == {"present"}, slots[:2]
+
+
+# -- several roots in one task --------------------------------------------------
+# A caller reading several PONs (or ONTs) at once gives them as ``roots``. The run is the
+# same as one call per root, on one connection: each root's outcome is what a call with that
+# root alone returns, and a command several roots need (the device-wide ONT slot and UNI
+# reads above all, ~10 s and ~27 s on a 1280-ONT MSAN) goes to the device once.
+
+def _two_pons(per_pon):
+    from .test_topology_discovery import flat, slot_config, status_table
+
+    pons = ["1/1/5/1", "1/1/5/2"]
+    onts = dict((pon, ["%s/%d" % (pon, n) for n in range(1, per_pon + 1)]) for pon in pons)
+    every = [ont for pon in pons for ont in onts[pon]]
+    unis = ["%s/1/1" % ont for ont in every]
+    replies = dict(("info configure bridge port %s flat detail" % uni,
+                    flat("configure bridge port %s" % uni, "configure bridge port %s vlan-id 99" % uni)) for uni in unis)
+    replies.update(("show equipment ont status pon %s" % pon, status_table(*onts[pon])) for pon in pons)
+    replies["info configure equipment ont slot flat detail"] = slot_config(*("%s/1" % ont for ont in every))
+    replies["info configure ethernet ont flat"] = flat(*("configure ethernet ont %s admin-state up" % uni for uni in unis))
+    replies["show interface stack"] = stack([])
+    return pons, replies
+
+
+def _answering(replies):
+    sent = []
+
+    def answer(command):
+        sent.append(command)
+        return replies.get(command, EMPTY)
+    return answer, sent
+
+
+def _comparable(outcome):
+    """An outcome without what depends on the run (times, counters)."""
+    return json.loads(json.dumps(dict((k, v) for k, v in outcome.items() if k not in ("stats",)), sort_keys=True, default=str))
+
+
+def _multi(monkeypatch, roots, replies):
+    answer, sent = _answering(replies)
+    result = run_module(monkeypatch, "isam_refresh", {"roots": roots, "allow_broad_read": True}, answer)
+    return result, sent
+
+
+def _single(monkeypatch, root, replies):
+    answer, sent = _answering(replies)
+    result = run_module(monkeypatch, "isam_refresh", dict(root, allow_broad_read=True), answer)
+    return result, sent
+
+
+def test_several_roots_each_get_what_a_call_of_their_own_gets(monkeypatch):
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.family_reads import FAMILY_READS
+
+    pons, replies = _two_pons(int(FAMILY_READS[("equipment_onts", "slots")]["min_ids"]) + 2)
+    roots = [{"kind": "pon", "identity": pon} for pon in pons]
+    result, _sent = _multi(monkeypatch, roots, replies)
+    assert not result.get("failed"), result
+    assert [r["root"] for r in result["refreshes"]] == [["pon", pon] for pon in pons]
+    for root, outcome in zip(roots, result["refreshes"]):
+        alone, _ = _single(monkeypatch, root, replies)
+        assert _comparable(outcome) == _comparable(alone["refresh"]), root
+    # Each root keeps to its own subtree.
+    first = [o for o in result["refreshes"][0]["objects"] if o[0] == "ont"]
+    assert first and all(o[1].startswith(pons[0] + "/") for o in first), first
+
+
+def test_a_command_several_roots_need_goes_to_the_device_once(monkeypatch):
+    from collections import Counter
+
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.family_reads import FAMILY_READS
+
+    pons, replies = _two_pons(int(FAMILY_READS[("equipment_onts", "slots")]["min_ids"]) + 2)
+    roots = [{"kind": "pon", "identity": pon} for pon in pons]
+    _result, sent = _multi(monkeypatch, roots, replies)
+    alone = [Counter(_single(monkeypatch, root, replies)[1]) for root in roots]
+    together = Counter(sent)
+    # Never more often than the root that needs it most: shared commands are not repeated.
+    assert all(n <= max(a[command] for a in alone) for command, n in together.items()), \
+        [(c, n) for c, n in together.items() if n > max(a[c] for a in alone)]
+    assert together["info configure equipment ont slot flat detail"] == 1
+    assert together["info configure ethernet ont flat"] == 1
+    # Nothing beyond what the single calls send.
+    assert set(together) <= set(alone[0]) | set(alone[1])
+
+
+def test_roots_are_checked_before_any_command(monkeypatch):
+    for roots in ([{"kind": "pon", "identity": "1/1/5/1"}, {"kind": "pon", "identity": "1/1/5/1"}],   # twice
+                  [{"kind": "pon", "identity": "1/1/5/1"}, {"kind": "pon", "identity": "not-an-index"}],
+                  []):
+        answer, sent = _answering({})
+        result = run_module(monkeypatch, "isam_refresh", {"roots": roots, "allow_broad_read": True}, answer)
+        assert result.get("failed"), (roots, result)
+        assert sent == [], (roots, sent)
+
+
+def test_roots_and_kind_identity_exclude_each_other(monkeypatch):
+    answer, sent = _answering({})
+    result = run_module(monkeypatch, "isam_refresh", {"roots": [{"kind": "pon", "identity": "1/1/5/1"}],
+                                                      "kind": "pon", "identity": "1/1/5/2", "allow_broad_read": True}, answer)
+    assert result.get("failed") and sent == [], result
