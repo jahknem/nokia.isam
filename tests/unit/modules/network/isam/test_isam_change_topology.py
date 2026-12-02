@@ -94,10 +94,15 @@ def test_operations_run_in_the_callers_order():
 # --- a device that enforces the requirements -------------------------------------------------
 
 class RuleDevice(Device):
-    """Refuses a creation whose requirement is missing, as the lab ISAM did (2026-12-02 and
-    the evidence in relations/): an ONT slot without its ONT, a UNI without its slot, a QoS
-    interface of a missing ONT, a bridge port VLAN the vlans family lacks, a QoS profile
-    reference to a profile that does not exist."""
+    """Refuses a creation whose requirement is missing, with the lab ISAM's own replies.
+
+    Every rule was checked on ISAM-LAB-01 on 2026-12-02 with isam_change on the free
+    place 1/1/5/3/9 (AWX jobs, restored): an ONT slot without its ONT (P1), a
+    QoS interface of a missing ONT (P2), a UNI without its slot (P3), a bridge port VLAN
+    whose forwarding VLAN (l2fwder_vlan, else the VLAN id) the vlans family lacks (P5), a
+    VLAN attached before the UNI has an upstream-queue bandwidth profile (P6), a reference to
+    a QoS profile that does not exist (P7). The positive counterparts (P4, P8, P9) were
+    accepted."""
 
     def has(self, pattern):
         return any(re.match(pattern, line) for line in self.lines)
@@ -117,18 +122,25 @@ class RuleDevice(Device):
         ont_qos = re.match(r"configure qos interface ont:(\S+) ", line)
         if ont_qos and not self.has(r"configure equipment ont interface %s( |$)" % re.escape(ont_qos.group(1))):
             raise Exception("Error : field _qosDslRecordSchedNodeProfile : instance can not be configured")
-        vlan = re.match(r"configure bridge port \S+ vlan-id (\d+)", line)
-        if vlan and not self.has(r"configure vlan id %s( |$)" % vlan.group(1)):
-            raise Exception("Error : VLAN MGT error 81 : L2-forwarder not created yet")
+        vlan = re.match(r"configure bridge port (\S+) vlan-id (\d+)", line)
+        if vlan:
+            forwarder = re.search(r" l2fwder-vlan (\d+)", line)
+            if not self.has(r"configure vlan id %s( |$)" % (forwarder or vlan).group(forwarder and 1 or 2)):
+                raise Exception("Error : VLAN MGT error 81 : Given L2-forwarder has not been created yet")
+            if not self.has(r"configure qos interface %s .*upstream-queue \d+ .*bandwidth-profile name:" % re.escape(vlan.group(1))):
+                raise Exception("Error : VLAN MGT error 277 : Attach ingress QoS profile to VLAN port refused due to "
+                                "missing bandwidth profile on queue.")
         for kind, name in re.findall(r"(scheduler-node|shaper-profile|queue-profile|bandwidth-profile) name:(\S+)", line):
             kind = "shaper" if kind == "shaper-profile" else kind.replace("-profile", "")
             if not self.has(r"configure qos profiles %s %s( |$)" % (re.escape(kind), re.escape(name))):
-                raise Exception("Error : QOS MGT error : profile %s does not exist" % name)
+                raise Exception("invalid token")   # P7: the device names no profile, the reference is just refused
 
 
 ONT_LINES = ["configure equipment ont interface %s sw-ver-pland auto admin-state up" % DST]
 VLAN_LINES = ["configure vlan id 10 mode residential-bridge name VLAN_Alpha"]
-PROFILE_LINES = ["configure qos profiles scheduler-node SN_Alpha priority 1 weight 10"]
+PROFILE_LINES = ["configure qos profiles scheduler-node SN_Alpha priority 1 weight 10",
+                 "configure qos profiles bandwidth BW_Alpha committed-info-rate 10000"]
+UNI_BANDWIDTH = {"name": UNI, "upstream_queue": [{"id": 0, "bandwidth_profile": "name:BW_Alpha", "bandwidth_sharing": "uni-sharing"}]}
 
 
 def ont_with_uni():
@@ -137,7 +149,7 @@ def ont_with_uni():
                                           "plndnumdataports": 1, "plndnumvoiceports": 0}]},
             "ethernet_onts": [{"uni_idx": UNI, "auto_detect": "auto"}],
             "interfaces": [{"name": "uni:" + UNI, "admin_up": True}],
-            "qos_interfaces": [{"name": "ont:" + DST, "scheduler_node": "name:SN_Alpha"}],
+            "qos_interfaces": [{"name": "ont:" + DST, "scheduler_node": "name:SN_Alpha"}, UNI_BANDWIDTH],
             "bridges": {"port": [{"port": UNI, "vlan_id": [{"id": "10"}]}]}}
 
 
@@ -147,6 +159,15 @@ def test_isam_change_gets_through_a_device_that_enforces_the_requirements(monkey
     assert not result.get("failed"), result
     assert all(step["status"] == "ok" for step in result["steps"]), result["steps"]
     assert any(line.startswith("configure bridge port") for line in device.writes)
+
+
+def test_a_vlan_before_the_uni_bandwidth_is_refused_by_that_device(monkeypatch):
+    # P6: the bridge port VLAN before the UNI's upstream-queue bandwidth profile.
+    device = RuleDevice(VLAN_LINES + PROFILE_LINES)
+    config = ont_with_uni()
+    config["qos_interfaces"] = [config["qos_interfaces"][0]]
+    result = run_change(monkeypatch, {"state": "merged", "config": config}, device, check_mode=False)
+    assert result.get("failed") and "VLAN MGT error 277" in result["msg"], result
 
 
 def test_the_same_calls_in_the_wrong_order_are_refused_by_that_device(monkeypatch):
@@ -212,6 +233,44 @@ def test_a_bridge_port_vlan_the_device_has_is_not_refused(monkeypatch):
     result = run_change(monkeypatch, {"state": "merged", "config": BRIDGE_ONLY}, Device(VLAN_LINES))
     assert not result.get("failed"), result
     assert not _missing(result)
+
+
+FORWARDED = {"bridges": {"port": [{"port": UNI, "vlan_id": [{"id": "10", "l2fwder_vlan": "710", "tag": "single-tagged",
+                                                                 "vlan_scope": "local"}]}]}}
+UNI_LINES = ["configure equipment ont slot %s/1 planned-card-type ethernet plndnumdataports 1 plndnumvoiceports 0" % DST]
+
+
+@NOT_YET
+def test_a_forwarding_vlan_the_device_lacks_is_refused(monkeypatch):
+    # P5: with l2fwder_vlan the forwarding VLAN must exist (710), not the VLAN id (10).
+    device = Device(ONT_LINES + UNI_LINES + VLAN_LINES)
+    result = run_change(monkeypatch, {"state": "merged", "config": FORWARDED}, device)
+    _refused_for(result, "vlans", lambda id: str(id) == "710", device)
+
+
+def test_a_forwarding_vlan_the_device_has_is_not_refused(monkeypatch):
+    result = run_change(monkeypatch, {"state": "merged", "config": FORWARDED},
+                        Device(["configure vlan id 710 mode residential-bridge name VLAN_Fwd"]))
+    assert not result.get("failed"), result
+    assert not _missing(result)
+
+
+@NOT_YET
+def test_a_vlan_whose_uni_lacks_an_upstream_bandwidth_profile_is_refused(monkeypatch):
+    # P6 (VLAN MGT error 277): relations/bridges.py requires the UNI's qos_interfaces entry
+    # with an upstream-queue bandwidth profile before a VLAN is attached.
+    device = Device(ONT_LINES + UNI_LINES + VLAN_LINES)
+    result = run_change(monkeypatch, {"state": "merged", "config": BRIDGE_ONLY}, device)
+    _refused_for(result, "qos_interfaces", lambda id: id == UNI, device)
+
+
+def test_a_vlan_whose_uni_bandwidth_the_call_sets_first_is_not_refused(monkeypatch):
+    config = dict(BRIDGE_ONLY, qos_interfaces=[UNI_BANDWIDTH])
+    result = run_change(monkeypatch, {"state": "merged", "config": config}, Device(VLAN_LINES))
+    assert not result.get("failed"), result
+    assert not _missing(result)
+    order = [step["resource"] for step in result["steps"]]
+    assert order.index("qos_interfaces") < order.index("bridges")
 
 
 @NOT_YET
