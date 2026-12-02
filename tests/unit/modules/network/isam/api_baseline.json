@@ -61,6 +61,16 @@
    },
    "sha256": "5c9d77d62bd88039bdcbae7b8f394e87f5b23c898ad690e2d7df57392de99059"
   },
+  "isam_change": {
+   "constraints": "2855f7146d19eb2d2542a89f53a0c768ce627a8e36d569970e014a3a0d895c24",
+   "options": {
+    "config": "bf384698a0517e707eecbaa829ddf81b5cb46e5782cf203de96300acb92b4953",
+    "expected_commands": "1d695a32009b3c8f25e534c0e233733e852c5a0e913e529f6a7aee9103a38d2f",
+    "operations": "0f73d19daccadd296cc4455141a58ed378df964fd5bfba19f0c711a26152e857",
+    "state": "663f6b9a6a81aed4633e0ab7dcdfa965a52db278e46b413f89c5239c5d1f60f7"
+   },
+   "sha256": "36b9cfbf830d0d5a12420ec37fafed27d5a6debc3a524682313ab5d84d21cda7"
+  },
   "isam_channel_pair_pm": {
    "constraints": "ef80c0ecd08be1325c04520c52e7c05bbd7e0f2ff10ea3bfb419e0277e73255a",
    "options": {
@@ -715,6 +725,7 @@
   "isam_bridge_learned_mac",
   "isam_bridges",
   "isam_cfm",
+  "isam_change",
   "isam_channel_pair_pm",
   "isam_cwmp_plt",
   "isam_dhcp_relay",

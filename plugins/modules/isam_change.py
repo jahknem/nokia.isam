@@ -1,0 +1,212 @@
+#!/usr/bin/python
+# -*- coding: utf-8 -*-
+# GNU General Public License v3.0+
+# (see COPYING or https://www.gnu.org/licenses/gpl-3.0.txt)
+"""Several resource families on one MSAN in one call, in the device's order."""
+
+from __future__ import absolute_import, division, print_function
+
+__metaclass__ = type
+
+DOCUMENTATION = """
+---
+module: isam_change
+short_description: Change several resource families of one ISAM in one call, in the order the device needs
+description:
+  - The resource-module contract for several families at once. O(state) says what to do,
+    O(config) names the content that matters, per family exactly as that family's module
+    takes it as C(config) (for example O(config) C(interfaces) as for M(nokia.isam.isam_interfaces)).
+    Each family's part is handled by that family's own code with that state, as if its
+    module had been called with it.
+  - The order across families comes from the collection's topology catalog. C(merged) and
+    C(replaced) run in creation order (an ONT before its slot, a UNI before its bridge port),
+    C(deleted) in the reverse. A family with parts on several levels runs once per level
+    (C(interfaces) at ONT, UNI and VLAN-port level); each run is one step of the result.
+    A change the catalog cannot place is refused, not guessed.
+  - Several operations run in one call with O(operations), in the order given (for example
+    the removal of named fields, then the new values). Use either O(operations) or
+    O(state) with O(config).
+  - Every instance any step names is read once per family before anything is computed
+    (families compared against the whole family, such as C(qos_profiles), whole). In check
+    mode every step is computed against that read; nothing is written, so the commands are
+    those of the family modules called one by one.
+  - A write computes the same first. With O(expected_commands) nothing is sent unless that
+    gives exactly the expected lines. Then every step runs through its family's own write
+    path, against the device as it is after the previous steps (the device creates some
+    objects itself; an ONT brings its ANI and NTP entries), with the family's write
+    verification. A step sends only commands within the expected (or else the computed)
+    lines of that step; a line within them is identical, or names the same CLI node with a
+    subset of its clauses. Anything beyond stops the call before that step sends anything.
+    After a failed step the later steps are not run.
+  - Supported families are C(ani_onts), C(bridges), C(equipment_onts), C(ethernet_onts),
+    C(interfaces), C(isam_arp_relay), C(isam_dhcp_relay), C(isam_equipment), C(ntp_onts),
+    C(pon_interfaces), C(qos_interfaces) and C(qos_profiles).
+  - Not offered are C(overridden) (it creates and removes within one family, which needs
+    both orders in one operation), C(rendered) and the offline C(running_config) (use the
+    family modules), and C(gathered)/C(parsed) (use M(nokia.isam.isam_read)).
+version_added: "1.4.0"
+author: Jan Kühnemund (@jahknem)
+options:
+  state:
+    description:
+      - What to do with O(config), as in the family modules.
+      - Default C(merged) when O(config) is given. Not with O(operations).
+    type: str
+    choices: [merged, replaced, deleted]
+  config:
+    description:
+      - Per family (the resource name, for example C(equipment_onts)), that family's C(config).
+      - Not with O(operations).
+    type: dict
+  operations:
+    description:
+      - Several operations, run in this order. Each is a O(operations[].state) with a
+        O(operations[].config) as above.
+    type: list
+    elements: dict
+    suboptions:
+      state:
+        description: What to do with this operation's O(operations[].config).
+        type: str
+        choices: [merged, replaced, deleted]
+        required: true
+      config:
+        description: Per family, that family's C(config).
+        type: dict
+        required: true
+  expected_commands:
+    description:
+      - For a write, the command lines of every step, in step order, as a check of the same
+        change returned them (RV(steps[].commands)) and as someone approved them.
+      - Nothing is sent unless the computation right before the write gives exactly these
+        lines; a step then sends only lines within its expected lines.
+    type: list
+    elements: list
+notes:
+  - Supports check mode.
+  - The configuration is customer data; consider C(no_log) on the task. Values the family
+    argspecs mark C(no_log) are masked in the result.
+"""
+
+EXAMPLES = """
+- name: Show what moving an ONT would send (check mode)
+  nokia.isam.isam_change:
+    operations:
+      - state: merged
+        config:
+          equipment_onts:
+            interfaces:
+              - ont_idx: 1/1/5/2/9
+                sernum: ALCL:00000001
+                sw_ver_pland: auto
+          interfaces:
+            - name: "ont:1/1/5/2/9"
+              admin_up: true
+      - state: deleted
+        config:
+          equipment_onts:
+            interfaces:
+              - ont_idx: 1/1/5/1/9
+  check_mode: true
+  register: checked
+
+- name: Write exactly what was checked
+  nokia.isam.isam_change:
+    operations: "{{ same_operations }}"
+    expected_commands: "{{ checked.steps | map(attribute='commands') | list }}"
+"""
+
+RETURN = """
+changed:
+  description: In check mode whether any step has commands; otherwise whether anything was sent.
+  returned: always
+  type: bool
+steps:
+  description: One entry per step, in execution order.
+  returned: always
+  type: list
+  elements: dict
+  contains:
+    operation:
+      description: Index of the operation the step belongs to (0 for O(state) with O(config)).
+      type: int
+    state:
+      description: The step's state.
+      type: str
+    resource:
+      description: The family.
+      type: str
+    kinds:
+      description: The kinds of object the step addresses (for example C(ont), C(uni)).
+      type: list
+    status:
+      description: C(ok), C(failed) or C(not_run).
+      type: str
+    commands:
+      description: Check mode, the commands the step would send; a write, the commands it sent.
+      type: list
+    verification:
+      description: After a write, the family's write verification (C(verified), C(remaining_commands)).
+      type: dict
+    outside_approval:
+      description: For a step stopped by the approval rule, the lines it would have sent beyond it.
+      type: list
+    accepted:
+      description: For a failed write, the commands the device accepted before the failure.
+      type: list
+    failed_command:
+      description: For a failed write, the command whose outcome is unknown.
+      type: str
+    pending:
+      description: For a failed write, the commands not sent.
+      type: list
+    warnings:
+      description: The family's warnings.
+      type: list
+differs:
+  description: For a write refused by O(expected_commands), the indexes of the steps that differ.
+  returned: when refused
+  type: list
+reads:
+  description: What was read before computing, per family (C(instances) by section, or C(all)).
+  returned: always
+  type: list
+"""
+
+from ansible.module_utils.basic import AnsibleModule
+from ansible_collections.ansible.netcommon.plugins.module_utils.network.common.rm_base.resource_module_base import (
+    get_resource_connection,
+)
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.change import ChangeError, run
+
+STATES = ["merged", "replaced", "deleted"]
+
+
+def main():
+    module = AnsibleModule(
+        argument_spec=dict(
+            state=dict(type="str", choices=STATES),
+            config=dict(type="dict"),
+            operations=dict(type="list", elements="dict", options=dict(
+                state=dict(type="str", choices=STATES, required=True),
+                config=dict(type="dict", required=True),
+            )),
+            expected_commands=dict(type="list", elements="list"),
+        ),
+        mutually_exclusive=[["operations", "config"], ["operations", "state"]],
+        required_one_of=[["operations", "config"]],
+        supports_check_mode=True,
+    )
+    try:
+        # One connection for every step; each step sees it through its own params.
+        module._connection = get_resource_connection(module)
+        result = run(module)
+    except ChangeError as exc:
+        module.fail_json(msg=str(exc), changed=False)
+    if result.pop("failed", False):
+        module.fail_json(**result)
+    module.exit_json(**result)
+
+
+if __name__ == "__main__":
+    main()

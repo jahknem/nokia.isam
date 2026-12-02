@@ -1,6 +1,8 @@
 # isam_change: one module call for a whole change (design)
 
-Status: design, not implemented. Base: `origin/main` 1b079108 (1.3.1).
+Status: first version implemented on `feature/isam-change` (base `origin/main` 1b079108,
+1.3.1): `plugins/modules/isam_change.py`, `plugins/module_utils/network/isam/change.py`,
+tests in `tests/unit/modules/network/isam/test_isam_change.py`. Not live-tested yet.
 
 In one sentence: like a resource module, with `state` (merged, replaced, deleted, rendered)
 and `config`, only that `config` holds several families, each exactly as its module's
@@ -129,6 +131,11 @@ the content that matters. The only difference: `config` holds several families.
 * `admin_state` alone: fixed in `isam_ethernet_onts` itself, like `isam_equipment_onts`;
   `isam_change` has no special case for any family.
 * `expected_commands` (optional, writes): see *Apply*.
+* Several operations in one call: `operations: [{state, config}, ...]`, run in the order
+  given, with one read and one result (for example the removal of named fields, then the
+  new values; or, on one MSAN, the target and then the source). Each entry is exactly a
+  resource-module call; the order between entries is the caller's, the order inside an
+  entry nokia.isam's. `state` with `config` is the same as one operation.
 
 Result:
 
@@ -212,9 +219,13 @@ Consequences:
   as today.
 * **New hard rule: a step sends only what was approved.** Before sending, the module
   checks that every command of the step is contained in the approved commands of that
-  step (same CLI node, every attribute of the line present in an approved line of that
-  node). Anything beyond the approval stops the write before that step sends anything:
-  the step `failed` with the commands outside the approval, every later step `not_run`.
+  step: identical to an approved line, or the same CLI node (path and identity) with every
+  clause present in an approved line of that node, split by the compiled CLI grammar
+  (`config_grammar.CONFIG_GRAMMAR`). A line the grammar cannot split (a sub-node such as
+  `queue 0`, a node removal such as `configure equipment ont no interface ...`) must be
+  identical. Anything beyond the approval stops the write before that step sends anything:
+  the step `failed` with the commands outside the approval (`outside_approval`), every
+  later step `not_run`. A step with nothing approved is neither read again nor run.
 
 Flow of a write (`check_mode: false`):
 
@@ -222,20 +233,19 @@ Flow of a write (`check_mode: false`):
    command lines a caller approved) the module compares, and on any difference fails
    before sending anything (`status: not_run` everywhere, the differing step indexes in
    the result). The guard is generic: "write only if the device is still where I looked".
-2. **Write** step by step: read the step's instances (targeted, only these; the first
-   step reuses the read of 1.), generate, check that the commands are within the
-   approved ones of this step (the hard rule above), send with the family's own `run_commands`
-   (one command per transaction). On a failure: that step `failed` with the
-   partial-execution fields, every later step `not_run`, the module fails, `changed`
-   is true if anything was sent.
-3. **Verify** once: read every instance of the call again (one read set as in 1.) and run
-   each step's `verify_write` against it. A step whose instances a later step of the
-   same call changes again (same resource and identity) is verified against its own
-   after-read instead, so a later step cannot make it look wrong.
+2. **Write** step by step, each through its family's own write path, exactly as the family
+   module runs it: read the step's instances, generate, check that the commands are within
+   the approved ones of this step (the hard rule above; `run_commands` is wrapped), send
+   with the family's own `run_commands` (one command per transaction), read back and
+   verify (`verification` per step). On a failure: that step `failed` with the
+   partial-execution fields, every later step `not_run`, the module fails, `changed` is
+   true if anything was sent.
 
-Expected per write step: one targeted read (≈ 0.6 s) plus its commands, without a module
-process, without helper tasks and without the after-read per step that netcommon makes
-today.
+First version: per write step the same reads as a family module call (before and after),
+without a module process and without the caller's helper tasks; the re-check reads once
+instead of once per step. Later, once measured: one verification read for the whole call
+instead of the after-read per step (a step whose instances a later step changes again
+then needs its own after-read, so a later step cannot make it look wrong).
 
 ## Calls of a the caller change
 
@@ -264,10 +274,14 @@ The caller decides the behaviour per call, as with the family modules:
 
 ## Validation
 
-1. **Unit, nokia.isam**: for fixtures of a move captured on ISAM-LAB-01, today's
-   per-step module calls (mocked device) and `isam_change` in check mode give the same
-   commands per step. Plus: order, every state, partial failure, guard,
-   verification with a step touched twice.
+1. **Unit, nokia.isam** (done, `test_isam_change.py`): for a move of a synthetic ONT, the
+   per-step family module calls (fake device) and `isam_change` in check mode give the
+   same commands per step, with every instance read once. Plus: a write against a device
+   that creates an entry itself (the step sends nothing for it), a device changed since
+   the approval (nothing sent), a step that would need more than approved (that step
+   sends nothing), a failed step (later steps not run), a step with nothing approved (not
+   read again), masked `no_log` values, the refusals, `within`. Open: fixtures from the
+   lab's captures, every state for every family.
 2. **the caller playbook tests** with a fixture module in place of `isam_change`.
 3. **Live, check only, ISAM-LAB-01**: the same change set with the old playbook and the
    new one; identical lines per step; time of both.
@@ -286,8 +300,6 @@ The caller decides the behaviour per call, as with the family modules:
 
 1. Name: `isam_change`, or `isam_resources` (resource modules for several resources)?
    (`isam_config` is taken by the action plugin's config-module path.)
-2. The guard: `expected_commands` in the module (recommended; one call), or the caller
-   compares, which needs a separate re-check call?
-3. Why a step took ≈ 2 s on 2026-12-02 but ≈ 4 s on 2026-12-01 and right after a project
+2. Why a step took ≈ 2 s on 2026-12-02 but ≈ 4 s on 2026-12-01 and right after a project
    update. Measure first (module time vs device time per step) before relying on the
    estimates above.

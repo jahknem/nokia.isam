@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+### New module `isam_change`: several families of one MSAN in one call, in the device's order
+
+- The resource-module contract for several families at once: `state` (merged, replaced,
+  deleted) and `config` with, per family, exactly that family's `config`; or several
+  such operations in one call (`operations`), run in the order given. Each family's part
+  runs through that family's own config class with that state.
+- The order across families comes from `topology.write_order.write_steps` (creation in
+  write order, removal in reverse); a family with parts on several levels is one step per
+  level. Supported: `ani_onts`, `bridges`, `equipment_onts`, `ethernet_onts`,
+  `interfaces`, `isam_arp_relay`, `isam_dhcp_relay`, `isam_equipment`, `ntp_onts`,
+  `pon_interfaces`, `qos_interfaces`, `qos_profiles`.
+- Every instance a step names is read once per family before anything is computed (the
+  targeted reads of `gathered`; families compared against the whole family, whole). In
+  check mode every step is computed against that read offline, so the commands equal
+  those of the family modules called one by one (pinned step by step for moving an ONT),
+  with each instance read once instead of once per step.
+- A write computes the same first; with `expected_commands` nothing is sent unless that
+  gives exactly those lines. Then every step runs through its family's own write path
+  against the device as it is after the previous steps (the device creates an ONT's ANI
+  and NTP entries itself, so a later step can have less to send) with its write
+  verification. A step sends only lines within its approved lines (identical, or the
+  same CLI node with a subset of its clauses, by the compiled CLI grammar; a line the
+  grammar cannot split must be identical); anything beyond stops the call before that
+  step sends anything. After a failed step the later steps are not run.
+- Values the family argspecs mark `no_log` are masked in the result.
+- Design and measurements: `docs/isam-change-design.md`.
+
 ## 1.3.1
 
 ### Fix: `isam_ethernet_onts` admin-state down is the unprinted default
