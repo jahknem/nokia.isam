@@ -235,6 +235,49 @@ verification read for the whole call instead of the after-read per step (a step 
 instances a later step changes again then needs its own after-read, so a later step
 cannot make it look wrong).
 
+## Requirements: what a step requires on the device
+
+The device refuses a creation whose requirements it misses (live ISAM-LAB-01
+2026-12-02, AWX jobs: an ONT slot without its ONT, a QoS interface of a
+missing ONT, a bridge port VLAN whose forwarding VLAN the vlans family lacks, a VLAN
+attached before the UNI's qos entry carries an upstream-queue bandwidth profile, a
+reference to a QoS profile that does not exist). `isam_change` checks those requirements
+itself before anything is computed, in check mode, offline and before a write, so one
+check shows everything that is missing at once — the list a caller can offer to add to
+the plan.
+
+The rules are data: the relations `requires` entries with a `need` (format: relations
+README). `_requirements_preflight` derives, per creating step and instance, the concrete
+required object — the parent of a kind (topology identity rules), a value of the entry
+(`from`/`value`/`else`), the profiles an entry names (`profile_references`) — and asks
+the device for it, once per family and section, by exact identity (`read.read_one`; the
+read is recorded in `reads` with its reason). Satisfaction rules, all of them tested
+against the device's own behaviour:
+
+* an object any step of the call creates counts as present, wherever that step sits in
+  the order — `write_steps` puts the creating step first, and a caller may name the parts
+  in any order (a control pins that a slot step run before its ONT step still reaches the
+  device and gets the device's own refusal);
+* an entry the device already has is not re-checked (the device took its attachments when
+  they were made; re-attaching is what the rule is about, so only attachments the call
+  introduces anew can be missing) — this keeps an idempotent check and a move silent;
+* a requirement with a `gate` (the UNI's bandwidth entry) is checked only where the gate
+  ancestor (the ONT) is confirmed on the device; a chain the call creates itself does not
+  open it: a fresh provisioning writes the qos entry before the bridge port in step order
+  and the device judges the attachment (a pinned test shows its error surfacing);
+* nowhere confirmed absent is never reported: an unverified or failed identity stays
+  unknown and the call proceeds. Only confirmations are refused, never guesses.
+
+The failed result: `missing` lists every missing object once, however many steps and
+instances need it (`{"resource", "section", "id"}` — the authoritative existence read —
+plus `needed_by` with step index, resource and instance, and `reason` with the rule and
+its evidence); the msg names each object once with how many need it; the needing steps
+are `failed` with their own `missing`, in check mode and offline every other step is
+computed as usual, and a write sends nothing at all and lists the same (`missing` equals
+the check's). Offline the given state is the device: a family the state does not give
+says nothing (its requirements are not checked), and a step whose own parent object lives
+in such a family is refused by name rather than pretended.
+
 ## Calls of a the caller change
 
 The caller decides the behaviour per call, as with the family modules:

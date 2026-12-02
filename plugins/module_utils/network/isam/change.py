@@ -34,7 +34,16 @@ config class with that state, as if its module had been called with it. What thi
   computed, in every path: the family is read once whole (offline: the given state is
   the current one) and an entry whose value another instance of the same scope already
   holds is refused, naming that instance, instead of letting the command fail
-  on the device.
+  on the device;
+* what the steps require on the device (relations "requires" entries with a "need": a
+  created entry's parent object, the object another entry refers to, the entry that must
+  carry a setting, the profiles the entries name) is checked before anything is computed,
+  in every path, for every step at once: required objects are read by exact identity (the
+  read of ``reads`` carries the reason), an object the call creates in any of its steps
+  or that nowhere is confirmed absent is not missing, and what is missing is reported
+  once per object (``missing``: what needs it and the rule's evidence) with the needing
+  steps failed and nothing sent. Offline the given state is the device; a requirement
+  of a family the state does not give cannot be checked and is named.
 
 No ``rendered``, ``overridden``, ``gathered`` or ``parsed`` here: isam_read reads several
 families; ``overridden`` creates and removes in one family at once, which needs both
@@ -56,7 +65,7 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.targeted i
     TARGETED_GATHER,
     TARGETED_WRITES,
 )
-from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology import export_catalog
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology import export_catalog, identity
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.write_order import write_steps
 
 # Ansible ships a module only the module_utils it finds imported by name: every family is
@@ -364,9 +373,13 @@ def _summary(step, **fields):
 # --- what the device takes only once: the rules declared in the relations files -------------
 
 def _pon_of(address):
-    """The PON an ONT address stands on: the first four tokens ("1/1/5/1/9" -> "1/1/5/1");
-    an address with fewer tokens is its own scope."""
-    return "/".join(str(address).split("/")[:4])
+    """The PON an ONT address stands on, as the topology's identity rules name it
+    ("1/1/5/1/9" -> "1/1/5/1"); an address that is not an ONT is its own scope."""
+    try:
+        kind, identity_value = identity.decode("ont", str(address))
+        return identity.parent_of(kind, identity_value)[1]
+    except (identity.UnknownIdentity, TypeError, ValueError):
+        return str(address)
 
 
 UNIQUE_SCOPES = {"pon": _pon_of}  # the scopes whose instances a read can tell apart
@@ -442,8 +455,15 @@ def _unique_preflight(module, steps, state_of=None):
                            if value == item[rule["field"]] and held != identity and scope_of(held[fields[0]]) == scope
                            and not any(held == gone for gone in removed)), None)
             if holder is not None:
+                # Every further entry of this call that collides with the same holder for the
+                # same value is reported with this one: the message names the holder once.
+                others = [dict((name, other.get(name)) for name in fields)
+                          for _index, other in wanted[position + 1:]
+                          if other.get(rule["field"]) == item[rule["field"]]
+                          and dict((name, other.get(name)) for name in fields) != identity
+                          and scope_of(other[fields[0]]) == scope]
                 return {"rule": rule, "step": index, "identity": identity,
-                        "value": item[rule["field"]], "holder": holder}, None, reads
+                        "value": item[rule["field"]], "holder": holder, "others": others}, None, reads
     return None, None, reads
 
 
@@ -456,10 +476,458 @@ def _unique_refused(steps, violation, reads):
            "(the device refuses it: %s)"
            % (rule["resource"], rule["field"], violation["value"], _addressed(violation["identity"]),
               _addressed(violation["holder"]), rule["scope"], rule["evidence"]))
+    if violation.get("others"):
+        msg += ("; %d more %s of this call take it too, likewise refused by that instance"
+                % (len(violation["others"]), "entry" if len(violation["others"]) == 1 else "entries"))
     out = [_summary(step, status="failed", commands=[], msg=msg) if index == violation["step"]
            else _summary(step, status="not_run", commands=[])
            for index, step in enumerate(steps)]
     return {"failed": True, "changed": False, "msg": msg, "steps": out, "reads": reads}
+
+
+# --- what the steps require on the device: the rules declared in the relations files ------------------
+
+def _render_id(identity_value):
+    """The identity of a required or needing object for messages and reasons: an address, or a
+    profile named by its type and name."""
+    if isinstance(identity_value, dict):
+        return " ".join(str(identity_value[name]) for name in sorted(identity_value))
+    return str(identity_value)
+
+
+def _identity_key(resource, section, identity_value):
+    """The selector of one instance by its identity value, or None when the value cannot be used."""
+    try:
+        fields = read_utils._identity_fields(resource, section)
+        return read_utils._key(fields, read_utils._entry(fields, identity_value))
+    except read_utils.ReadRequestError:
+        return None
+
+
+def _ancestor_chain(decoder, identity_value):
+    """[(object kind, identity)] of the instance itself and its parents up to the root (the
+    topology's identity rules); [] when the identity cannot be decoded: nothing is guessed."""
+    out = []
+    try:
+        kind, current = identity.decode(decoder, identity_value)
+    except (identity.UnknownIdentity, TypeError, ValueError):
+        return []
+    while kind and (kind, current) not in out:
+        out.append((kind, current))
+        parent = identity.parent_of(kind, current)
+        if not parent:
+            break
+        kind, current = parent
+    return out
+
+
+def _chain_to(stop_kind, chain):
+    """[(kind, identity)] from the instance's parent up to and including stop_kind; None when
+    the chain does not reach it."""
+    out = []
+    for kind, current in chain[1:]:
+        out.append((kind, current))
+        if kind == stop_kind:
+            return out
+    return None
+
+
+def _created_identities(steps):
+    """{(resource, section): {selector}} of the instances a step of the call creates or replaces
+    (a deleted step removes instances, it never creates them)."""
+    out = {}
+    for step in steps:
+        if step["state"] == "deleted":
+            continue
+        resource = step["resource"]
+        for section, entries in _identities(resource, step["config"]).items():
+            fields = read_utils._identity_fields(resource, section)
+            for entry in entries:
+                out.setdefault((resource, section), set()).add(read_utils._key(fields, entry))
+    return out
+
+
+def _derived_targets(need, item):
+    """The concrete objects one entry requires, as the relation's "need" rule says: the value of
+    the "from" field (each element of a list), the "value" field of an element when it names one,
+    else its "else" field."""
+    value = item.get(need["from"]) if need.get("from") else None
+    out = []
+    for element in value if isinstance(value, list) else [value]:
+        if element is None:
+            continue
+        if isinstance(element, dict):
+            chosen = None
+            if need.get("value") and element.get(need["value"]) not in (None, ""):
+                chosen = element[need["value"]]
+            elif need.get("else") and element.get(need["else"]) not in (None, ""):
+                chosen = element[need["else"]]
+        else:
+            chosen = element
+        if chosen not in (None, "") and chosen not in out:
+            out.append(chosen)
+    return out
+
+
+def _carries(item, have):
+    """Whether an entry carries every "have" rule: each a list field with one element carrying
+    the required field (relations README: what satisfies an instance requirement)."""
+    if not isinstance(item, dict):
+        return False
+    for list_field, required in have.items():
+        values = item.get(list_field)
+        if not isinstance(values, list) or not any(
+                isinstance(element, dict) and element.get(required) not in (None, "") for element in values):
+            return False
+    return True
+
+
+def _have_phrase(have):
+    return " and ".join("a %s with a %s" % pair for pair in sorted(have.items()))
+
+
+_REQUIREMENT_LABELS = {"ancestor": "a parent object", "attach-value": "an object an entry refers to",
+                       "attach-have": "an entry that must carry a setting", "references": "a profile an entry names"}
+
+
+def _requirements_wants(catalog, steps, created):
+    """The requirements every creating step of the call puts on objects, as the relations
+    "requires" entries declare them (every entry with a "need"; an ordering-only entry never asks
+    for an object). Each want: the required object, the instance needing it, and how a device or
+    the given state can satisfy it."""
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.absence import _source
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.graph import _references
+
+    decoders = dict(((binding["resource"], binding["section"]), binding["decoder"])
+                    for binding in catalog["bindings"])
+    profile_fields = catalog["profile_references"]
+    rules = [rule for rule in catalog["requires"] if rule.get("need") and not rule.get("ordering")]
+    wants = []
+
+    def add(index, resource, section, need_id, target, form, phrase, evidence, need, chain, chain_created):
+        key = _identity_key(target[0], target[1], target[2])
+        if key is None:
+            return
+        wants.append({"step": index, "resource": resource, "section": section, "id": need_id,
+                      "target": target, "target_key": "%s.%s:%s" % (target[0], target[1], key),
+                      "object_kind": need.get("ancestor"), "form": form, "need": need, "chain": chain,
+                      "chain_created": chain_created,
+                      "created": key in created.get((target[0], target[1]), ()),
+                      "reason": "%s.%s requires %s: %s" % (resource, section, phrase, evidence)})
+
+    for index, step in enumerate(steps):
+        if step["state"] == "deleted":
+            continue  # a removal needs no requirements
+        resource = step["resource"]
+        for rule in rules:
+            if rule["resource"] != resource:
+                continue
+            section, need = rule["section"], rule["need"]
+            try:
+                fields = read_utils._identity_fields(resource, section)
+            except read_utils.ReadRequestError:
+                continue
+            decoder = decoders.get((resource, section))
+            for item in read_utils._section_items(step["config"], section):
+                if not isinstance(item, dict) or any(item.get(name) in (None, "") for name in fields):
+                    continue
+                identity_value = item[fields[0]] if len(fields) == 1 else dict((n, item[n]) for n in fields)
+                chain = _ancestor_chain(decoder, identity_value) if len(fields) == 1 else []
+                if rule.get("source_kind") and (not chain or chain[0][0] != rule["source_kind"]):
+                    continue
+                # the whole chain the entry lives in comes with the call: write_steps keeps the
+                # order, the device sees the parents before the entry reaches it
+                chain_created = False
+                for kind, current in chain[1:]:
+                    source = _source(kind, current)
+                    if source is not None and _identity_key(source["resource"], source["section"],
+                                                            source["ids"][0]) in created.get(
+                                                                (source["resource"], source["section"]), ()):
+                        chain_created = True
+                        break
+                evidence = rule["evidence"]
+                if "ancestor" in need:
+                    ancestor = next((current for kind, current in chain if kind == need["ancestor"]), None)
+                    if ancestor is None:
+                        continue
+                    source = _source(need["ancestor"], ancestor)
+                    if source is None:
+                        continue
+                    target = (source["resource"], source["section"], source["ids"][0])
+                    add(index, resource, section, identity_value, target, "ancestor",
+                        "its %s %s" % (need["ancestor"], _render_id(target[2])), evidence, need, chain, False)
+                elif "references" in need:
+                    for profile_kind, name, _field in _references(item, profile_fields.get(resource) or {}):
+                        if not profile_kind or not name:
+                            continue
+                        target = (rule["target_resource"], rule["target_section"],
+                                  {"profile_type": profile_kind, "name": name})
+                        add(index, resource, section, identity_value, target, "references",
+                            "the %s profile %s it names" % (profile_kind, name), evidence, need, chain, False)
+                else:
+                    for target_id in _derived_targets(need, item):
+                        target = (rule["target_resource"], rule["target_section"], target_id)
+                        if need.get("have"):
+                            add(index, resource, section, identity_value, target, "attach-have",
+                                "its %s %s with %s" % (rule["target_resource"], _render_id(target_id),
+                                                       _have_phrase(need["have"])),
+                                evidence, need, chain, chain_created)
+                        else:
+                            add(index, resource, section, identity_value, target, "attach-value",
+                                "the %s %s of its entries" % (rule["target_resource"], _render_id(target_id)),
+                                evidence, need, chain, chain_created)
+    return wants
+
+
+def _find_item(resource, section, items, key):
+    """The data item of one instance selector, or None."""
+    fields = read_utils._identity_fields(resource, section)
+    for item in items:
+        if isinstance(item, dict) and all(item.get(name) not in (None, "") for name in fields) \
+                and read_utils._key(fields, item) == key:
+            return item
+    return None
+
+
+class _Presence(object):
+    """Presence of required objects and of current requiring instances: asked once per instance
+    list, by exact identities (the answers of read_one: returned, confirmed absent, unverified),
+    offline from the given state, where a family it does not give says nothing. An identity whose
+    ask failed stays unknown: only a confirmed absence is ever reported as missing."""
+
+    def __init__(self, module, state_of, reads):
+        self._module = module
+        self._state_of = state_of
+        self._reads = reads
+        self._present = {}     # (resource, section) -> {selector: its entry, when readable}
+        self._absent = set()   # (resource, section, selector) confirmed absent
+        self._asked = set()    # (resource, section, selector) asked at least once
+
+    def _given_items(self, resource, section):
+        data = self._state_of.get(resource) if self._state_of is not None else None
+        for part in section.split("."):
+            if not isinstance(data, dict) or part not in data:
+                return None
+            data = data[part]
+        return data if isinstance(data, list) else None
+
+    def given(self, resource, section):
+        """Offline: whether the given state says anything about this instance list."""
+        return self._state_of is None or self._given_items(resource, section) is not None
+
+    def look_up(self, resource, section, identities, reason):
+        """Ask for every identity not asked before; the read is recorded with its reason."""
+        pending, keyed = [], {}
+        for value in identities:
+            key = _identity_key(resource, section, value)
+            if key is None or (resource, section, key) in self._asked:
+                continue
+            self._asked.add((resource, section, key))
+            keyed[key] = value
+            pending.append(value)
+        if not pending:
+            return
+        if self._state_of is not None:
+            items = self._given_items(resource, section) or []
+            for key in keyed:
+                hit = _find_item(resource, section, items, key)
+                if hit is None:
+                    self._absent.add((resource, section, key))
+                else:
+                    self._present.setdefault((resource, section), {})[key] = hit
+            return
+        try:
+            out = read_utils.read_one(self._module, {"kind": "configuration", "resource": resource,
+                                                     "section": section, "ids": pending})
+        except Exception:  # a broken requirement read alone never ends the call
+            out = {"status": "error"}
+        self._reads.append({"resource": resource, "instances": {section: list(pending)},
+                            "collected_at": _now(), "reason": reason})
+        if out.get("status") not in ("ok", "partial"):
+            return  # nothing was confirmed: the identities stay unknown
+        items = read_utils._section_items(out.get("data"), section)
+        for value in out.get("returned_ids") or []:
+            key = _identity_key(resource, section, value)
+            if key is not None:
+                self._present.setdefault((resource, section), {})[key] = _find_item(resource, section, items, key)
+        for value in out.get("confirmed_absent_ids") or []:
+            key = _identity_key(resource, section, value)
+            if key is not None:
+                self._absent.add((resource, section, key))
+
+    def present(self, resource, section, identity_value):
+        key = _identity_key(resource, section, identity_value)
+        return key is not None and key in self._present.get((resource, section), {})
+
+    def item(self, resource, section, identity_value):
+        key = _identity_key(resource, section, identity_value)
+        return self._present.get((resource, section), {}).get(key)
+
+    def absent(self, resource, section, identity_value):
+        key = _identity_key(resource, section, identity_value)
+        return key is not None and (resource, section, key) in self._absent
+
+
+def _gate_open(presence, want, state_of):
+    """A requirement with a "gate" is checked only where the gate ancestor of the requiring
+    instance is confirmed on the device (offline: in the given state): the chain up to the gate
+    kind names the provisioning the rule was verified on, and the gate kind itself is what the
+    device checks first (its own entry: an ONT the call creates does not open it either, since
+    a fresh provisioning writes the entries in order and lets the device judge the attachment
+    itself; relations README: gate)."""
+    from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.absence import _source
+
+    chain = _chain_to(want["need"]["gate"], want["chain"])
+    if chain is None:
+        return False  # not the chain the rule was verified on: nothing can be said
+    gate_kind, gate_identity = chain[-1]
+    source = _source(gate_kind, gate_identity)
+    if source is None or not presence.given(source["resource"], source["section"]):
+        return False
+    presence.look_up(source["resource"], source["section"], [source["ids"][0]],
+                     "requirements: the %s of the %s.%s entries (the rule is checked only where it exists)"
+                     % (gate_kind, want["resource"], want["section"]))
+    return presence.present(source["resource"], source["section"], source["ids"][0])
+
+
+def _requirements_preflight(module, steps, state_of=None):
+    """(missing, reads, refusal): what the steps that create or replace require on the device,
+    against the device (offline: the given state), for every step at once.
+
+    ``missing``: one entry per required object, however many steps and instances need it:
+    {"resource", "section", "id"} (its authoritative existence read, as topology.absence names
+    it), "needed_by" (the step index, the resource and the identity of the instance that needs
+    it) and "reason" (the rule and its evidence). An object the call creates itself (in any
+    step: the write order brings a created parent first), one the device has and one nowhere
+    confirmed absent is not missing; a rule whose gate is not confirmed open is not applied.
+    Offline, a family the given state does not give says nothing: an ordinary requirement is
+    not checked there, and a step whose own parent object lives in such a family cannot be
+    checked at all (``refusal`` names it); nothing is read from a device."""
+    catalog = export_catalog()
+    created = _created_identities(steps)
+    wants = _requirements_wants(catalog, steps, created)
+    reads = []
+    presence = _Presence(module, state_of, reads)
+
+    if state_of is not None:
+        unable = sorted("%s.%s needs its %s from %s, which running_config does not give"
+                        % (want["resource"], want["section"], want["object_kind"], want["target"][0])
+                        for want in wants
+                        if want["form"] == "ancestor" and not want["created"]
+                        and not presence.given(want["target"][0], want["target"][1]))
+        if unable:
+            return None, [], ("the requirements of this call cannot be checked offline: %s "
+                              "(give the family in running_config, or check on the device)" % "; ".join(unable))
+
+    # one read per instance list: the existence of every required object the call does not
+    # create itself, by exact identity
+    round1 = {}
+    for want in wants:
+        if want["created"]:
+            continue
+        if want["form"] in ("attach-value", "attach-have") and want["chain_created"]:
+            continue  # a fresh provisioning brings its parents in order
+        if not presence.given(want["target"][0], want["target"][1]):
+            continue  # offline: the state does not give that family, nothing can be stated
+        batch = (want["target"][0], want["target"][1])
+        if want["target"][2] not in round1.setdefault(batch, []):
+            round1[batch].append(want["target"][2])
+    for (resource, section), ids in sorted(round1.items()):
+        labels = sorted({_REQUIREMENT_LABELS[want["form"]] for want in wants
+                         if want["target"][:2] == (resource, section)
+                         and not want["created"] and not want["chain_created"]})
+        presence.look_up(resource, section, ids,
+                         "requirements: %s the steps require in %s.%s"
+                         % ("; ".join(labels), resource, section))
+
+    missing, index_of, needing = [], {}, {}
+
+    def note(want, suffix=None):
+        resource, section, identity_value = want["target"]
+        entry = index_of.get(want["target_key"])
+        if entry is None:
+            entry = {"resource": resource, "section": section, "id": identity_value, "needed_by": [],
+                     "reason": want["reason"] + (suffix or "")}
+            index_of[want["target_key"]] = entry
+            missing.append(entry)
+        needed = {"step": want["step"], "resource": want["resource"], "id": want["id"]}
+        if needed not in entry["needed_by"]:
+            entry["needed_by"].append(needed)
+        if entry not in needing.setdefault(want["step"], []):
+            needing[want["step"]].append(entry)
+
+    current_reason = ("requirements: the current entries of %s.%s (the rule is checked only for what "
+                      "this call attaches anew)")
+    for want in wants:
+        if want["created"]:
+            continue
+        target_resource, target_section, target_id = want["target"]
+        if not presence.given(target_resource, target_section):
+            continue  # offline: nothing can be stated about that family
+        if want["form"] in ("attach-value", "attach-have") and want["chain_created"]:
+            continue
+        if want["form"] == "attach-have":
+            presence.look_up(want["resource"], want["section"], [want["id"]],
+                             current_reason % (want["resource"], want["section"]))
+            if presence.present(want["resource"], want["section"], want["id"]):
+                continue  # the device took this entry with the attachments it has
+        elif want["form"] == "attach-value" and presence.absent(target_resource, target_section, target_id):
+            presence.look_up(want["resource"], want["section"], [want["id"]],
+                             current_reason % (want["resource"], want["section"]))
+            current = presence.item(want["resource"], want["section"], want["id"])
+            if current is not None and _render_id(target_id) in [_render_id(found)
+                                                                 for found in _derived_targets(want["need"], current)]:
+                continue  # the device already carries this reference: the call attaches nothing new
+        if presence.absent(target_resource, target_section, target_id):
+            if want["form"] == "attach-have" and want["need"].get("gate") and not _gate_open(presence, want, state_of):
+                continue
+            note(want)
+        elif want["form"] == "attach-have" and presence.present(target_resource, target_section, target_id) \
+                and not _carries(presence.item(target_resource, target_section, target_id) or {},
+                                 want["need"].get("have") or {}):
+            note(want, "; the entry %s exists but carries no %s"
+                 % (_render_id(target_id), _have_phrase(want["need"]["have"])))
+
+    return missing, reads, None
+
+
+def _needing(missing):
+    """{step index: [missing entries]} the missing list names."""
+    out = {}
+    for entry in missing:
+        for need in entry["needed_by"]:
+            if entry not in out.setdefault(need["step"], []):
+                out[need["step"]].append(entry)
+    return out
+
+
+def _requirements_report(missing):
+    """The message: every missing object named once, with how many instances need it."""
+    return "requirements: %s" % "; ".join(
+        "%s %s missing (needed by %d instance%s)"
+        % (entry["resource"], _render_id(entry["id"]), len(entry["needed_by"]),
+           "" if len(entry["needed_by"]) == 1 else "s")
+        for entry in missing)
+
+
+def _requirement_failed(steps, missing, reads):
+    """The refused write: the steps needing a missing object failed, the others did not run,
+    nothing was sent."""
+    needing = _needing(missing)
+    out = []
+    for index, step in enumerate(steps):
+        if index in needing:
+            out.append(_summary(step, status="failed", commands=[], missing=needing[index],
+                                msg="%s: %s" % (step["resource"], _requirements_report(needing[index]))))
+        else:
+            out.append(_summary(step, status="not_run", commands=[]))
+    return {"failed": True, "changed": False, "msg": _requirements_report(missing), "missing": missing,
+            "steps": out, "reads": reads}
+
+
+def _refusal_result(refusal, steps, reads):
+    return {"failed": True, "changed": False, "msg": refusal,
+            "steps": [_summary(step, status="not_run", commands=[]) for step in steps], "reads": reads}
 
 
 def run(module):
@@ -475,16 +943,26 @@ def run(module):
     return _write(module, steps)
 
 
-def _computed(module, steps, state_of, reads):
+def _computed(module, steps, state_of, reads, missing=None, needing=None):
     out = []
-    for step in steps:
+    for index, step in enumerate(steps):
+        if needing and index in needing:
+            out.append(_summary(step, status="failed", commands=[], missing=needing[index],
+                                msg="%s: %s" % (step["resource"], _requirements_report(needing[index]))))
+            continue
         try:
             result = compute(module, step, step_have(step["resource"], state_of[step["resource"]], step["config"]))
         except StepFailed as exc:
             return {"failed": True, "changed": False, "msg": "%s: %s" % (step["resource"], exc), "reads": reads,
                     "steps": out + [_summary(s, status="not_run", commands=[]) for s in steps[len(out):]]}
         out.append(_summary(step, status="ok", commands=result["commands"], warnings=result["warnings"]))
-    return {"changed": any(step["commands"] for step in out), "steps": out, "reads": reads}
+    result = {"changed": any(step["commands"] for step in out), "steps": out, "reads": reads}
+    if missing:
+        # every other step was computed as usual; the call is still refused: what it needs
+        # on the device is missing
+        result.update({"failed": True, "changed": False, "missing": missing,
+                       "msg": _requirements_report(missing)})
+    return result
 
 
 def _offline(module, steps, running):
@@ -512,21 +990,33 @@ def _offline(module, steps, running):
     violation, _read_error, _reads = _unique_preflight(module, steps, state_of)
     if violation:
         return _unique_refused(steps, violation, [])  # the given state already shows the conflict
-    result = _computed(module, steps, state_of, [])
+    missing, _requirement_reads, refusal = _requirements_preflight(module, steps, state_of)
+    if refusal:
+        return _refusal_result(refusal, steps, [])
+    result = _computed(module, steps, state_of, [], missing=missing or None,
+                       needing=_needing(missing) if missing else None)
     result["changed"] = False  # as the family modules offline: nothing was sent
     return result
 
 
 def _check(module, steps):
-    """One read per family, then every step against it (check mode)."""
+    """One read per family, then every step against it (check mode); the requirements of the
+    steps come first: one check shows everything the device lacks at once, and the steps that
+    do not need a missing object are computed as usual."""
     violation, read_error, reads = _unique_preflight(module, steps)
     if read_error:
         return {"failed": True, "changed": False, "msg": "Reading %s failed: %s" % read_error,
                 "steps": [_summary(step, status="not_run", commands=[]) for step in steps], "reads": reads}
     if violation:
         return _unique_refused(steps, violation, reads)
+    missing, requirement_reads, refusal = _requirements_preflight(module, steps)
+    reads += requirement_reads
+    if refusal:
+        return _refusal_result(refusal, steps, reads)
+    needing = _needing(missing) if missing else {}
     state_of = {}
-    for resource, config in sorted(read_requests(steps).items()):
+    remaining = [step for index, step in enumerate(steps) if index not in needing]
+    for resource, config in sorted(read_requests(remaining).items()):
         try:
             state_of[resource] = gather(module, resource, config)
         except Exception as exc:  # nothing computed yet: refuse the whole call
@@ -534,17 +1024,25 @@ def _check(module, steps):
                     "steps": [_summary(step, status="not_run", commands=[]) for step in steps], "reads": reads}
         reads.append({"resource": resource, "instances": "all" if config is None else _identities(resource, config),
                       "collected_at": _now()})
-    return _computed(module, steps, state_of, reads)
+    return _computed(module, steps, state_of, reads, missing=missing or None, needing=needing or None)
 
 
 def _write(module, steps):
-    """Every step through its family's write path, in order; stop at the first failure."""
+    """Every step through its family's write path, in order; stop at the first failure.
+    The requirements are checked before anything is sent: a call that needs an object neither
+    the device nor a later step of the call provides is refused, nothing sent."""
     violation, read_error, reads = _unique_preflight(module, steps)
     if read_error:
         return {"failed": True, "changed": False, "msg": "Reading %s failed: %s" % read_error,
                 "steps": [_summary(step, status="not_run", commands=[]) for step in steps], "reads": reads}
     if violation:
         return _unique_refused(steps, violation, reads)  # nothing sent
+    missing, requirement_reads, refusal = _requirements_preflight(module, steps)
+    reads += requirement_reads
+    if refusal:
+        return _refusal_result(refusal, steps, reads)
+    if missing:
+        return _requirement_failed(steps, missing, reads)  # nothing sent
     out, changed = [], False
     for step in steps:
         try:

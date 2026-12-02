@@ -32,6 +32,17 @@ RELATIONS = {
         "slots": {
             "identity": "ont_slot_idx", "object": "ont_slot", "creates": True,
             "requires": [
+                # An ONT slot lives inside its ONT, which the interfaces section creates: the
+                # parent ONT of the slot's index must exist (live write ISAM-LAB-01
+                # 2026-12-02: 'configure equipment ont slot' under an ONT that does not exist
+                # was refused). An instance requirement: derived from each entry's identity.
+                {"need": {"ancestor": "ont"},
+                 "evidence": "live write ISAM-LAB-01 2026-12-02: an ONT slot under an ONT that does not "
+                             "exist is refused; the ONT is the object the interfaces section creates"},
+                # ds-queue-sharing is a setting of the ONT's qos ont entry that can only be set
+                # once, before the card is provisioned: the ONT's qos entry is written before
+                # the slot (the step order keeps this ordering rule; it is never an existence
+                # check, having no "need").
                 {"section": "qos_interfaces.config", "kind": "ont",
                  "evidence": "live write ISAM-LAB-01 2026-11-25: ds-queue-sharing of the ONT can neither be "
                              "enabled nor disabled once an ONT card is provisioned (QOS MGT errors 58, 59)"},

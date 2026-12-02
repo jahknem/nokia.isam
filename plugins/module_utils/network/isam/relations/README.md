@@ -46,12 +46,26 @@ Relations to other things:
 | `"creates": True` | The command creates the object. Every other family addressing that kind configures an existing object and is written after it. At most one section per kind. |
 | `"created_with": [{"prefix", "object", "default"}]` | The device creates the entry itself with the named object (and removes it with it). An entry applies to the instances addressing that object; `prefix` is their address prefix where they have one. Only an entry equal to `default` may be left out of a change set; any other was customized. `"default": None`: the default is not recorded (e.g. card-specific), so no entry counts as default. |
 | `"references": {option: "family.section"}` | The option names an instance of that section. |
-| `"requires": [{"section", "kind", "for", "evidence"}]` | That section must be written first and removed last: optionally only its instances addressing object kind `kind`, and only for this section's instances addressing kind `for`. The evidence is data: it is shown on the edge of the dependency graph. |
+| `"requires": [{"section", "kind", "for", "evidence", "need", "ordering"}]` | That section must be written first and removed last: optionally only its instances addressing object kind `kind`, and only for this section's instances addressing kind `for`. The evidence is data: it is shown on the edge of the dependency graph. An entry with `"ordering": True` is a setting that cannot change later: it keeps its place in the step order and is never an existence check. An entry with a `"need"` states which concrete object an instance of this section requires (below); `isam_change` checks those requirements against the device before anything is computed. |
 | `"unique": [{"field", "scope", "evidence"}]` | A field the device takes once per `scope` instance (`"pon"`: the PON the instance addresses, the first four tokens of an ONT index). `isam_change` reads the family once before writing and refuses an entry whose value another instance of the same scope has (on the device, or created by an earlier entry of the same call), instead of letting the device fail the command. |
 | `"read_only": {kind: [option]}` | Options the device shows in the configuration of that kind but refuses to set there; the module never sends them. |
 | `"refuses": {kind: {option: reason}}` | Options the device never accepts on instances addressing that kind of object (conditional refusals are not listed). `"user_port"` stands for a bare port address where all its candidate objects refuse the same. The module refuses them before writing, so check mode reports them. |
 
 A family without instance lists has `"sections": {}`: one device-wide settings block.
+
+An instance requirement (`"need"` in a `"requires"` entry) states the concrete
+object an instance needs on the device, as `isam_change` derives it from the
+entry itself. Like every rule here it is data, never family knowledge in the
+consumer; the requirement is checked in check mode, offline and before a write,
+and an object the call creates in any of its steps counts as present:
+
+| `"need"` key | Meaning |
+| --- | --- |
+| `{"ancestor": kind}` | The instance requires its parent of object kind `kind` (found through the topology's identity rules): an ONT slot needs its ONT. The required object's existence read is the section that creates that kind. |
+| `{"from": option, "value": option?, "else": option?}` | The required object is named by the entry's `option` (each element of a list option names one); where an element is a mapping, `value` names the object when the element carries it, else `else`. The required object lives in the entry's `section`. |
+| `{"from": ..., "have": {list_option: option}}` | Same derivation, and what satisfies it: the required entry must carry every `list_option` with one element carrying `option` (a plain entry without it is not enough). |
+| `{"references": True}` | Every option of the family's `profile_references` rules that names a QoS profile is a requirement of the instance carrying it, the profile chains of created profiles included. |
+| `gate: kind` (next to `from`) | The rule is checked only where the instance's ancestor of that kind is confirmed on the device (a live rule verified on provisioned objects only); the call creating the ancestor does not open it: a fresh provisioning writes the entries in order and the device judges the attachment itself. |
 
 State the evidence in a comment above the entry: the command syntax of the device
 help, the document section, or the live check with device and date. An entry

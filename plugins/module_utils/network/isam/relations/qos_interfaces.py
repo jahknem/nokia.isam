@@ -53,6 +53,33 @@ RELATIONS = {
             # that need another setting first (live write ISAM-LAB-01 2026-11-25, docs/live-validation-2026-11-25.md).
             # In creation order they hold; changing them later means removing what blocks them.
             "requires": [
+                # The ONT's own entry is configured on the ONT: the ONT it names must exist
+                # (P2, live write ISAM-LAB-01 2026-12-02, AWX job-406209: 'configure qos
+                # interface ont:<ont>' for an ONT the device lacks was refused; accepted with
+                # the ONT on the device and with the ONT created first in the same call). An
+                # instance requirement: "ancestor" names the parent kind, the concrete ONT is
+                # the entry's own ("for": the rule holds for the ONT's entry; entries of other
+                # kinds address ports whose own rules the device checks elsewhere).
+                {"need": {"ancestor": "ont"}, "for": "ont",
+                 "evidence": "live write ISAM-LAB-01 2026-12-02: a qos interface entry for an ONT the device "
+                             "lacks is refused ('instance can not be configured'); accepted with the ONT "
+                             "present and with the ONT created first in the same call"},
+                # The profiles the ONT's entry names must exist (P7, live write ISAM-LAB-01
+                # 2026-12-02: an entry naming a scheduler-node profile the device lacks got
+                # "invalid token"). An instance requirement over the reference_fields rules
+                # ("references"). Checked for the ONT's entry only: UNI entries the device
+                # itself carries name scheduler-node profiles no read of the qos_profiles
+                # family resolves, so the rule is only verified for the ONT's entry and is
+                # never guessed for the others.
+                {"section": "qos_profiles.config", "for": "ont", "need": {"references": True},
+                 "evidence": "live write ISAM-LAB-01 2026-12-02: a qos interface entry naming a profile the "
+                             "device lacks is refused (invalid token); the reference_fields rules say which "
+                             "options name which profile types; the device itself carries UNI entries naming "
+                             "scheduler-node profiles the qos_profiles family does not show, so only the "
+                             "ONT's own entry is checked"},
+                # The ONT's own entry must be written before the entries of the ports on it
+                # (these two keep the order inside the family: the queues of the ONT exist
+                # before a VLAN port or UNI queues on them).
                 {"section": "qos_interfaces.config", "kind": "ont", "for": "vlan_port",
                  "evidence": "live write ISAM-LAB-01 2026-11-25: VLAN-port upstream queues refused (QOS MGT error 117) unless the ONT has "
                              "us-vlanport-queue; us-vlanport-queue cannot change once VLANs exist on the ONT (error "

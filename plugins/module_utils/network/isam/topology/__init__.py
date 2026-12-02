@@ -98,19 +98,34 @@ def export_catalog():
                                      "prefix": entry["prefix"], "object": entry["object"],
                                      "default": deepcopy(entry["default"])})
             # Sections that must be written before this one (and removed after it).
+            # A need either names the target section (a section-level rule) or carries a
+            # "need" (the object an instance of this section requires, as isam_change
+            # derives it: an ancestor kind, or a value of the entry itself).
             for need in spec.get("requires", ()):
-                target_resource, target_section = need["section"].split(".", 1)
+                if need.get("ordering"):
+                    continue  # a setting that cannot change later: never an existence rule
+                target = need.get("section") or "%s.%s" % (resource, section)
+                target_resource, target_section = target.split(".", 1)
                 if target_section not in FAMILIES[target_resource]["sections"]:
-                    raise ValueError("%s.%s requires the unknown section %s" % (resource, section, need["section"]))
+                    raise ValueError("%s.%s requires the unknown section %s" % (resource, section, target))
                 requires.append({"resource": resource, "section": section,
                                  "target_resource": target_resource, "target_section": target_section,
                                  "target_kind": need.get("kind"), "source_kind": need.get("for"),
-                                 "evidence": need["evidence"]})
+                                 "need": deepcopy(need.get("need")), "ordering": bool(need.get("ordering")),
+                                 "field": need.get("field"), "evidence": need["evidence"]})
             # A field the device takes once per scope instance (relations README);
             # isam_change checks such a rule against the device before writing.
             for entry in spec.get("unique", ()):
                 unique.append({"resource": resource, "section": section, "field": entry["field"],
                                "scope": entry["scope"], "evidence": entry["evidence"]})
+    # The object an ancestor-form need requires is created by the section that creates that
+    # object kind: that section, not the requiring one, is the write-order edge's target.
+    for row in requires:
+        need = row["need"]
+        if need and need.get("ancestor") and not need.get("from"):
+            creator = creates.get(need["ancestor"])
+            if creator:
+                row["target_resource"], row["target_section"] = creator["resource"], creator["section"]
     return {"schema_version": SCHEMA_VERSION, "bindings": deepcopy(bindings), "objects": objects,
             "relationships_exhaustive": False,
             # TARGETED_GATHER covers access-side resource families, not every

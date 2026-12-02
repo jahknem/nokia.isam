@@ -222,6 +222,8 @@ def _edges(parts, catalog):
             for before in by_section.get((reference["target_resource"], reference["target_section"]), ()):
                 edge(before, after, "references", option=reference["field"])
     for need in catalog["requires"]:
+        if need.get("ordering"):
+            continue  # an ordering rule: it never asks for an object to exist
         for after in by_section.get((need["resource"], need["section"]), ()):
             for before in by_section.get((need["target_resource"], need["target_section"]), ()):
                 if need["target_kind"] in (None, before[2]) and need.get("source_kind") in (None, after[2]):

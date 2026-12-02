@@ -44,6 +44,16 @@ description:
     another ONT of the same PON already has refuses the call, naming that ONT, instead of
     letting the command fail on the device; check mode and a write read the family once
     whole for the check, offline the given state is checked.
+  - What the steps require on the device (relations requirements — a created entry's parent
+    ONT, the VLAN a bridge port joins, the QoS profiles the entries name, the UNI's
+    upstream bandwidth entry) is checked for every step at once before anything is
+    computed, in check mode, offline and before a write. Required objects are read by
+    exact identity; an object the call creates in any of its steps counts as present.
+    The result is then failed with a C(missing) list naming every missing object once (its existence
+    read, the instances that need it and the rule's evidence), the needing steps failed,
+    the other steps computed as usual in check mode and offline, and nothing sent at all
+    before a write. Offline a family the given state does not give says nothing; a step
+    whose own parent object lives in such a family is refused by name.
   - Supported families are C(ani_onts), C(bridges), C(equipment_onts), C(ethernet_onts),
     C(interfaces), C(isam_arp_relay), C(isam_dhcp_relay), C(isam_equipment), C(ntp_onts),
     C(pon_interfaces), C(qos_interfaces) and C(qos_profiles).
@@ -159,8 +169,15 @@ steps:
       description: The kinds of object the step addresses (for example C(ont), C(uni)).
       type: list
     status:
-      description: C(ok), C(failed) or C(not_run).
+      description: >-
+        C(ok), C(failed) or C(not_run). A step that needs a C(missing) object is failed
+        in check mode and offline as well as before a write.
       type: str
+    missing:
+      description: >-
+        For a step that needs missing objects, its own C(missing) entries (each object
+        once), in the shape of the result-level C(missing).
+      type: list
     commands:
       description: >-
         Check mode and offline, the commands the step would send; a write, the commands it
@@ -186,9 +203,22 @@ reads:
     Check mode and a write, what was read before computing, per family (C(instances) by
     section, or C(all)); a write does not list the reads its steps' family modules did
     for themselves. The read of a unique-field device rule counts as one read of the
-    rule's family, whole, and carries a C(reason). Empty offline (O(running_config)).
+    rule's family, whole, and carries a C(reason). Requirement checks read the required
+    objects by exact identity, one read per family and section, and also carry a
+    C(reason). Empty offline (O(running_config)).
   returned: always
   type: list
+missing:
+  description: >-
+    When the call is refused because the device lacks what the steps require: every
+    missing object once, however many steps and instances need it. Each entry is the
+    object's authoritative existence read (C(resource), C(section), C(id)), the
+    C(needed_by) instances (step index, resource and identity of each instance that
+    needs it) and the C(reason) (the rule and its evidence). The result is failed, the
+    needing steps failed with their own C(missing), nothing was sent.
+  returned: failure because of a missing requirement
+  type: list
+  elements: dict
 """
 
 from ansible.module_utils.basic import AnsibleModule
