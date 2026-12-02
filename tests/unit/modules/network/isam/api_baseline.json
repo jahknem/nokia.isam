@@ -197,12 +197,13 @@
   "isam_facts": {
    "constraints": "9793fdb5efe56064a3468b277143d9b6b9dae58b3ed51c4e61870db31499a9d6",
    "options": {
+    "config_tree_detail": "cf06f58d3331bc04a13e32e5552f68731d69fafe14979041cf532675766064ba",
     "gather_configuration": "cf06f58d3331bc04a13e32e5552f68731d69fafe14979041cf532675766064ba",
     "gather_network_resources": "51a82f0d29487313f4e1260cbff7ca9ed34da0bc4cbf43ac296fd634f3b989d4",
     "gather_subset": "fc21e8318524ba4e5176800d29658273f88d85301726bb8ccb34b3d81f01b562",
     "provider": "8a966a4b7c582ee28ad23e9f1315792035e275fb33088bbab9d09550614b56e4"
    },
-   "sha256": "bf16adb7915f0e941ca853cc4737f583526429307be64e3d69a601dfac5f700f"
+   "sha256": "c718eed511305d2c2f8e8af4356a56b669d797d7f0a8276eefc9ae571ff5c618"
   },
   "isam_generic_pon": {
    "constraints": "2a853d7c519ea4d0353bffbf38da84acd9167ba102f964f455d38a266697168e",

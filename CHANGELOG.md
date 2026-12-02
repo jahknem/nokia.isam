@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+### `isam_facts`: the whole configuration as a lossless root tree (`config_tree`)
+
+- The new `config_tree` subset of `gather_subset` reads `info configure flat` once and
+  returns it under `ansible_net_config_tree` as a nested tree of the whole CLI path
+  (keywords and identities), schema-less and lossless: every configure line is kept at
+  the leaf of its path, next to its parsed attributes. The path/attribute split uses
+  the compiled CLI grammar (`config_grammar.py`), resource-backed metadata
+  (`config_tree_metadata.py`) and a learned fallback for unknown syntax, so parts no
+  resource family models yet are still represented. Secret values are masked before
+  structuring (paths, attributes and stored lines are all clean); only device-masked
+  placeholders such as `plain:******` are kept. `config_tree_detail: true` reads
+  `info configure detail flat` instead (also the unset defaults; complete but several
+  times larger). The tree is opt-in: `all` stays the operational fact set. The fact
+  comes with `ansible_net_config_tree_source`, which states that the flat root read is
+  not the complete configuration (the iHub service domains are separate reads).
+- Public API: new `isam_facts` option `config_tree_detail` (bool, default `false`);
+  `api_baseline.json` regenerated.
+- `tools/gap_report.py` compares the tree with the resource families (which lines no
+  family claims, which attributes are not modelled by the owning family's argspec);
+  it prints keyword names and counts only. docs/resource-topology.md says what both
+  are for.
+
 ## 1.3.1
 
 ### Fix: `isam_ethernet_onts` admin-state down is the unprinted default

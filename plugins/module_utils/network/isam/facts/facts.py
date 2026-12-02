@@ -95,9 +95,11 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.vlan
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.voice_sip.voice_sip import Isam_voice_sipFacts
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.xdsl_boards.xdsl_boards import Xdsl_boardsFacts
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.xdsl_bonding.xdsl_bonding import Xdsl_bondingFacts
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.configuration.configuration import Config_treeFacts
 
 
 FACT_LEGACY_SUBSETS = dict(
+    config_tree=Config_treeFacts,
     active_alarms=Active_alarmsFacts,
     dhcp_relay=Dhcp_relayFacts,
     equipment_status=Equipment_statusFacts,
@@ -110,6 +112,11 @@ FACT_LEGACY_SUBSETS = dict(
     pon_status=Pon_statusFacts,
     software_status=Software_statusFacts,
 )
+# Opt-in legacy subsets that 'all' must not expand to: gathering the root config
+# tree means a whole-configuration read, which 'all' (the operational fact set)
+# never triggers. They still gather when named explicitly in gather_subset.
+LEGACY_SUBSETS_OUTSIDE_ALL = frozenset(("config_tree",))
+
 FACT_RESOURCE_SUBSETS = dict(
     alarm=AlarmFacts,
     ani_onts=Ani_ontsFacts,
@@ -337,10 +344,11 @@ class Facts(FactsBase):
             not subset.startswith("!") and subset not in ("all", "min")
             for subset in requested
         )
-        runnable = set() if has_all_reset or has_positive or "min" in requested else set(valid_subsets)
+        runnable = (set() if has_all_reset or has_positive or "min" in requested
+                    else set(valid_subsets) - LEGACY_SUBSETS_OUTSIDE_ALL)
         for subset in requested:
             if subset == "all":
-                runnable.update(valid_subsets)
+                runnable.update(name for name in valid_subsets if name not in LEGACY_SUBSETS_OUTSIDE_ALL)
                 continue
             if subset == "min":
                 continue

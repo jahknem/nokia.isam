@@ -41,6 +41,9 @@ options:
         that has never come up can be missing although it has a serial number. To check
         whether a serial is in use, or to list every configured ONT, use C(ont_status)
         (C(show equipment ont status pon)), which has one row per configured ONT.
+      - The C(config_tree) subset reads the whole flat configuration and returns it as
+        a nested, lossless tree under C(ansible_net_config_tree); see
+        C(config_tree_detail) and C(docs/resource-topology.md).
     required: false
     default: ['!all']
     version_added: "2.2"
@@ -62,6 +65,23 @@ options:
     default: false
     type: bool
     version_added: "1.0.0"
+  config_tree_detail:
+    description:
+      - With the C(config_tree) subset, read C(info configure detail flat) instead of
+        C(info configure flat). Detail also prints unset defaults, so the tree is
+        complete but several times larger. Use it to survey the full configurable
+        surface; the default (non-detail) is the configured content.
+      - The root tree masks secret values and strips C(encrypted:) credentials from
+        paths, attributes and stored CLI lines. Only device-masked placeholders such
+        as C(plain:******) are retained. Leaves contain C(attrs), C(lines), C(node)
+        and C(source); this view is lossless except for credential redaction.
+        C(source) is C(grammar), C(resource) (resource-backed CLI metadata), or
+        C(heuristic). Unknown syntax retains its redacted CLI lines even when
+        the inferred nesting is approximate.
+    required: false
+    default: false
+    type: bool
+    version_added: "1.4.0"
 """
 
 EXAMPLES = """
@@ -96,6 +116,20 @@ EXAMPLES = """
       - interfaces
       - pon_interfaces
       - equipment_onts
+
+# Read the whole configuration as a nested, lossless tree (ansible_net_config_tree).
+# Schema-less: every line is kept, including parts no resource family models yet.
+- isam_facts:
+    gather_subset:
+      - "!all"
+      - config_tree
+
+# The same, including unset defaults (full configurable surface; much larger)
+- isam_facts:
+    gather_subset:
+      - "!all"
+      - config_tree
+    config_tree_detail: true
 """
 
 RETURN = """
@@ -121,7 +155,10 @@ def main():
 
     :returns: ansible_facts
     """
-    argument_spec = FactsArgs.argument_spec
+    # FactsArgs.argument_spec is the released 0.3.x facts surface and stays frozen
+    # (test_patch_compatibility); isam_facts options are added at the module entry
+    # and recorded in api_baseline.json (test_api_baseline).
+    argument_spec = dict(FactsArgs.argument_spec, config_tree_detail=dict(default=False, type="bool"))
     module = AnsibleModule(argument_spec=argument_spec, supports_check_mode=True)
     warnings = []
 
