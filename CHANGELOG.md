@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0
 
 ### New module `isam_change`: several families of one MSAN in one call, in the device's order
 
