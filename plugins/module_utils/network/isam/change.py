@@ -28,7 +28,13 @@ config class with that state, as if its module had been called with it. What thi
   does: it reads the step's instances as they are after the previous steps (the device
   creates objects itself; an ONT brings its ANI TCA entry, NTP ONT, queues), sends what
   is needed to reach the requested state, reads back and verifies. After a failed step
-  the later steps are not run.
+  the later steps are not run;
+* the device rules the catalog declares (relations "unique": the device takes a field
+  once per scope, e.g. an ONT serial once per PON) are checked before anything is
+  computed, in every path: the family is read once whole (offline: the given state is
+  the current one) and an entry whose value another instance of the same scope already
+  holds is refused, naming that instance, instead of letting the command fail
+  on the device.
 
 No ``rendered``, ``overridden``, ``gathered`` or ``parsed`` here: isam_read reads several
 families; ``overridden`` creates and removes in one family at once, which needs both
@@ -50,6 +56,7 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.targeted i
     TARGETED_GATHER,
     TARGETED_WRITES,
 )
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology import export_catalog
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.write_order import write_steps
 
 # Ansible ships a module only the module_utils it finds imported by name: every family is
@@ -354,6 +361,107 @@ def _summary(step, **fields):
     return out
 
 
+# --- what the device takes only once: the rules declared in the relations files -------------
+
+def _pon_of(address):
+    """The PON an ONT address stands on: the first four tokens ("1/1/5/1/9" -> "1/1/5/1");
+    an address with fewer tokens is its own scope."""
+    return "/".join(str(address).split("/")[:4])
+
+
+UNIQUE_SCOPES = {"pon": _pon_of}  # the scopes whose instances a read can tell apart
+
+
+def unique_rules():
+    """The device rules the relations files declare (relations README: a field unique per
+    scope), as the catalog exports them: data here, not knowledge of a family. A scope not
+    in UNIQUE_SCOPES cannot be told apart on a read and is not checked (test_relations.py
+    keeps the declared scopes and UNIQUE_SCOPES together)."""
+    return [rule for rule in export_catalog()["unique"] if rule["scope"] in UNIQUE_SCOPES]
+
+
+def _addressed(identity):
+    return " ".join(str(value) for value in identity.values())
+
+
+def _unique_preflight(module, steps, state_of=None):
+    """The unique-field rules before anything is computed: (violation, read_error, reads).
+
+    ``violation``: the first entry the device would refuse — its field value is already
+    held by another instance of the same scope (a live one, or one an earlier entry of
+    this call creates first), one no earlier step removes; the caller refuses the call
+    instead of letting the command fail on the device. A moved
+    ONT comes as a create before its delete (the write order), so moving an ONT to
+    another PON with the same serial while its old instance still exists is such a
+    violation; reusing a serial after deleting its instance (delete first) is not.
+    ``state_of``: the current state already in hand (offline: the given running_config,
+    so no read and no device); without it the family is read once whole (as ``gathered``
+    reads it), because uniqueness holds against every instance of the scope, not only
+    the ones named.
+    ``read_error``: (resource, exception) of a failed read, for the caller's refusal.
+    """
+    reads = []
+    for rule in unique_rules():
+        wanted = [(index, item) for index, step in enumerate(steps)
+                  if step["resource"] == rule["resource"] and step["state"] in ("merged", "replaced")
+                  for item in read_utils._section_items(step["config"], rule["section"])
+                  if isinstance(item, dict) and item.get(rule["field"]) is not None]
+        if not wanted:
+            continue
+        if state_of is None:
+            try:
+                # the family whole, as gathered reads it: uniqueness holds against every
+                # instance and an instance-narrowed read cannot show the other ones.
+                data = gather(module, rule["resource"], None)
+            except Exception as exc:
+                return None, (rule["resource"], exc), reads
+            reads.append({"resource": rule["resource"], "instances": "all", "collected_at": _now(),
+                          "reason": "every instance of %s (device rule: %s is unique per %s)"
+                                    % (rule["section"], rule["field"], rule["scope"])})
+        else:
+            data = state_of.get(rule["resource"]) or read_utils._empty(rule["resource"])
+        fields = read_utils._identity_fields(rule["resource"], rule["section"])
+        scope_of = UNIQUE_SCOPES[rule["scope"]]  # the scope of an address (single-field identity)
+        live = [(dict((name, item.get(name)) for name in fields), item[rule["field"]])
+                for item in read_utils._section_items(data, rule["section"])
+                if isinstance(item, dict) and item.get(rule["field"]) is not None]
+        for position, (index, item) in enumerate(wanted):
+            identity = dict((name, item.get(name)) for name in fields)
+            removed = [dict((name, gone.get(name)) for name in fields)
+                       for step in steps[:index]
+                       if step["resource"] == rule["resource"] and step["state"] == "deleted"
+                       for gone in read_utils._section_items(step["config"], rule["section"])
+                       if isinstance(gone, dict)]
+            scope = scope_of(identity[fields[0]])
+            # an entry of this call before this one has the value on its instance before
+            # this entry reaches the device (the steps run in order): a second new ONT of
+            # one PON with the same serial is the same conflict.
+            taken = live + [(dict((name, other.get(name)) for name in fields), other[rule["field"]])
+                            for _index, other in wanted[:position]]
+            holder = next((held for held, value in taken
+                           if value == item[rule["field"]] and held != identity and scope_of(held[fields[0]]) == scope
+                           and not any(held == gone for gone in removed)), None)
+            if holder is not None:
+                return {"rule": rule, "step": index, "identity": identity,
+                        "value": item[rule["field"]], "holder": holder}, None, reads
+    return None, None, reads
+
+
+def _unique_refused(steps, violation, reads):
+    """The refused call: the step naming the violating entry failed, nothing else ran,
+    nothing was sent; the message names the instance that already holds the value and
+    carries the rule's evidence."""
+    rule = violation["rule"]
+    msg = ("%s: %s %s cannot be written at %s: instance %s of the same %s already has it "
+           "(the device refuses it: %s)"
+           % (rule["resource"], rule["field"], violation["value"], _addressed(violation["identity"]),
+              _addressed(violation["holder"]), rule["scope"], rule["evidence"]))
+    out = [_summary(step, status="failed", commands=[], msg=msg) if index == violation["step"]
+           else _summary(step, status="not_run", commands=[])
+           for index, step in enumerate(steps)]
+    return {"failed": True, "changed": False, "msg": msg, "steps": out, "reads": reads}
+
+
 def run(module):
     """The result of one isam_change call (see the module docstring). Raises ChangeError for
     a request refused before anything is read; returns {"failed": True, ...} after that."""
@@ -401,6 +509,9 @@ def _offline(module, steps, running):
             _params, values = _validated(resource, {"config": data, "state": "merged"})
             module.no_log_values.update(values)
         state_of[resource] = data or read_utils._empty(resource)
+    violation, _read_error, _reads = _unique_preflight(module, steps, state_of)
+    if violation:
+        return _unique_refused(steps, violation, [])  # the given state already shows the conflict
     result = _computed(module, steps, state_of, [])
     result["changed"] = False  # as the family modules offline: nothing was sent
     return result
@@ -408,7 +519,13 @@ def _offline(module, steps, running):
 
 def _check(module, steps):
     """One read per family, then every step against it (check mode)."""
-    reads, state_of = [], {}
+    violation, read_error, reads = _unique_preflight(module, steps)
+    if read_error:
+        return {"failed": True, "changed": False, "msg": "Reading %s failed: %s" % read_error,
+                "steps": [_summary(step, status="not_run", commands=[]) for step in steps], "reads": reads}
+    if violation:
+        return _unique_refused(steps, violation, reads)
+    state_of = {}
     for resource, config in sorted(read_requests(steps).items()):
         try:
             state_of[resource] = gather(module, resource, config)
@@ -422,6 +539,12 @@ def _check(module, steps):
 
 def _write(module, steps):
     """Every step through its family's write path, in order; stop at the first failure."""
+    violation, read_error, reads = _unique_preflight(module, steps)
+    if read_error:
+        return {"failed": True, "changed": False, "msg": "Reading %s failed: %s" % read_error,
+                "steps": [_summary(step, status="not_run", commands=[]) for step in steps], "reads": reads}
+    if violation:
+        return _unique_refused(steps, violation, reads)  # nothing sent
     out, changed = [], False
     for step in steps:
         try:
@@ -432,7 +555,7 @@ def _write(module, steps):
             changed = changed or bool(exc.fields.get("changed"))
             out.append(_summary(step, status="failed", msg=str(exc), **fields))
             out += [_summary(s, status="not_run", commands=[]) for s in steps[len(out):]]
-            return {"failed": True, "changed": changed, "msg": "%s: %s" % (step["resource"], exc), "steps": out, "reads": []}
+            return {"failed": True, "changed": changed, "msg": "%s: %s" % (step["resource"], exc), "steps": out, "reads": reads}
         changed = changed or result.pop("changed")
         out.append(_summary(step, status="ok", **result))
-    return {"changed": changed, "steps": out, "reads": []}
+    return {"changed": changed, "steps": out, "reads": reads}

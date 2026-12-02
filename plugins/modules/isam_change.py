@@ -38,6 +38,12 @@ description:
     itself; an ONT brings its ANI and NTP entries), sending what is needed to reach the
     requested state, with the family's write verification. After a failed step the later
     steps are not run.
+  - The device rules the collection's topology catalog declares are checked before anything
+    is computed. One is known today; an ONT serial number is unique within its PON (live,
+    the device answers such a command with GPON MGT error 225). An entry naming a value
+    another ONT of the same PON already has refuses the call, naming that ONT, instead of
+    letting the command fail on the device; check mode and a write read the family once
+    whole for the check, offline the given state is checked.
   - Supported families are C(ani_onts), C(bridges), C(equipment_onts), C(ethernet_onts),
     C(interfaces), C(isam_arp_relay), C(isam_dhcp_relay), C(isam_equipment), C(ntp_onts),
     C(pon_interfaces), C(qos_interfaces) and C(qos_profiles).
@@ -177,8 +183,10 @@ steps:
       type: list
 reads:
   description: >-
-    Check mode, what was read before computing, per family (C(instances) by section, or
-    C(all)); empty offline and for a write (every step reads for itself).
+    Check mode and a write, what was read before computing, per family (C(instances) by
+    section, or C(all)); a write does not list the reads its steps' family modules did
+    for themselves. The read of a unique-field device rule counts as one read of the
+    rule's family, whole, and carries a C(reason). Empty offline (O(running_config)).
   returned: always
   type: list
 """

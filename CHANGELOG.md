@@ -32,6 +32,15 @@
   verification. After a failed step the later steps are not run (pinned: a created
   profile, a removed ONT with the `equipment_onts` shutdown verification, a replaced
   field — same commands per step, same device after the write as the family modules).
+- Device rules the topology catalog declares (relations `unique`: the device takes a field
+  once per scope; known today: an ONT serial number within its PON, live ISAM-LAB-01
+  2026-12-02, GPON MGT error 225) are checked before anything is computed, in every path:
+  read once whole, offline against the given state, and an entry naming a value another
+  ONT of the same PON already has — on the device or put there by an earlier entry of the
+  same call — is refused, naming that ONT and carrying the rule's evidence (pinned:
+  refused in check mode and before any write, accepted across PONs and after a step that
+  removes the holder, a create-before-its-delete move stays refused, no pre-check read
+  for a call that names no serial, the pre-check read counted once in `reads`).
 - Values the family argspecs mark `no_log` are masked in the result.
 - Design and measurements: `docs/isam-change-design.md`.
 

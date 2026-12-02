@@ -293,6 +293,15 @@ The caller decides the behaviour per call, as with the family modules:
    120 s of write steps plus a 107 s re-check vs 29 s. `isam_change` stops at the first
    failed step; the per-step playbook went on sending the later creations after the ONT
    creation had failed (a serial number already on the target PON, GPON MGT error 225).
+1c. **Device rules from the catalog (unit)**: the relations rule `unique` (an ONT serial
+   once per PON — 1b's refused creation, while 1a's move across PONs with the same serial
+   was accepted) is exported by `export_catalog` and checked by `isam_change` before
+   anything is computed: refused in check mode and before any write (naming the ONT that
+   holds the serial, with the rule's evidence), accepted across PONs and when an earlier
+   step removes the holder, a create before its delete (the move shape) and a second new
+   ONT of one PON with the same serial stay refused, a call naming no serial does no
+   pre-check read, and the pre-check read counts once in `reads`
+   (`test_isam_change_families.py`).
 2. **the caller playbook tests** with a fixture module in place of `isam_change`.
 3. **Live, check only, ISAM-LAB-01**: the same change set with the old playbook and the
    new one; identical lines per step; time of both.

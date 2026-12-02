@@ -13,7 +13,22 @@ RELATIONS = {
         # 'configure equipment ont ( no interface (ont-idx) ) | ( interface (ont-idx) ... )' creates
         # the ONT, '( no slot ... ) | ( slot ... )' its slot. The UNIs of a slot have no creating
         # command: they exist with the slot.
-        "interfaces": {"identity": "ont_idx", "object": "ont", "creates": True},
+        "interfaces": {
+            "identity": "ont_idx", "object": "ont", "creates": True,
+            # The device takes each ONT serial number once per PON: live write
+            # ISAM-LAB-01 2026-12-02. A second ONT of a PON whose ONT already has the
+            # serial, created with "... sernum <serial>", was answered "Error : GPON MGT
+            # error 225 : Inconsistent ONT parameter configuration : Serial number
+            # already exists"; the same serial under an ONT of another PON was accepted
+            # (the ONT moved between PONs in the same session kept its serial).
+            "unique": [
+                {"field": "sernum", "scope": "pon",
+                 "evidence": "live write ISAM-LAB-01 2026-12-02: creating an ONT with a sernum another "
+                             "ONT of the same PON already has -> 'Error : GPON MGT error 225 : Inconsistent "
+                             "ONT parameter configuration : Serial number already exists'; the same serial "
+                             "under an ONT of another PON was accepted"},
+            ],
+        },
         "slots": {
             "identity": "ont_slot_idx", "object": "ont_slot", "creates": True,
             "requires": [

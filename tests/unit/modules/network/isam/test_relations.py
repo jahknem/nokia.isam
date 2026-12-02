@@ -11,7 +11,8 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.i
 FILES = {path.stem: path for path in Path(relations.__file__).parent.glob("*.py") if path.name != "__init__.py"}
 FAMILY_KEYS = {"sections", "targeted_writes", "read_scope", "source", "settings", "profile_references", "reference_fields"}
 SECTION_KEYS = {"identity", "object", "scope", "creates", "created_with", "references", "requires", "refuses", "read_only",
-                "kinds", "observable"}
+                "kinds", "observable", "unique"}
+UNIQUE_SCOPES = {"pon"}  # scopes isam_change knows how to tell apart on a read
 
 
 def test_every_family_file_is_loaded_and_every_facts_family_has_one():
@@ -50,6 +51,9 @@ def test_format_is_closed_and_every_section_is_placed():
             for need in spec.get("requires", ()):
                 assert set(need) <= {"section", "kind", "for", "evidence"} and need["evidence"], where
                 assert all(need.get(key) in (None,) + tuple(kinds) for key in ("kind", "for")), where
+            for entry in spec.get("unique", ()):
+                assert set(entry) == {"field", "scope", "evidence"} and entry["evidence"], where
+                assert entry["scope"] in UNIQUE_SCOPES, where
             for kind, options in spec.get("refuses", {}).items():
                 # "user_port": a bare port address (DSL line or LAG, which refuse the same).
                 assert (kind in kinds or kind == "user_port") and options and all(options.values()), where

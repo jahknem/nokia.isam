@@ -374,3 +374,130 @@ def test_write_ont_removal_shuts_the_ont_down_before_removing_it(monkeypatch):
     assert len(shutdowns) == 2 and len(removals) == 2, device.writes
     assert max(device.writes.index(line) for line in shutdowns) < min(device.writes.index(line) for line in removals)
     assert all(step["status"] == "ok" for step in result["steps"])
+
+
+# --- device rules: an ONT serial is unique within its PON (relations "unique") ---------------
+# Live write ISAM-LAB-01 2026-12-02: a second ONT of the same PON with the serial another
+# ONT of that PON has was answered "Error : GPON MGT error 225 : Inconsistent ONT parameter
+# configuration : Serial number already exists"; the same serial under an ONT of another PON
+# was accepted. isam_change reads the rule from the catalog and refuses such an entry before
+# computing, instead of letting the command fail on the device mid-sequence.
+
+SERNUM = "ALCL:00000001"
+DST = "1/1/5/1/9"        # same PON as ONT (1/1/5/1/3): PON 1/1/5/1
+OTHER_PON = "1/1/5/3"    # another PON of the same card
+
+MERGED_WITH_SERIAL = {"operations": [{"state": "merged", "config": {"equipment_onts": {
+    "interfaces": [{"ont_idx": DST, "sw_ver_pland": "auto", "sernum": SERNUM}]}}}]}
+
+
+def sernum_line(ont):
+    return "configure equipment ont interface %s sw-ver-pland auto admin-state up sernum %s" % (ont, SERNUM)
+
+
+def test_a_serial_another_ont_of_the_same_pon_has_is_refused(monkeypatch):
+    """The call is refused before anything is computed: the step fails, nothing else runs,
+    the message names the ONT that already holds the serial and carries the evidence of
+    the rule; the only read is the whole-section read the rule asks for."""
+    full = whole_reads(monkeypatch, "equipment_onts")
+    device = Device([sernum_line(ONT)], full=full)
+    result = run_change(monkeypatch, MERGED_WITH_SERIAL, device)
+    assert result.get("failed") and result["changed"] is False
+    assert [step["status"] for step in result["steps"]] == ["failed"]
+    assert result["steps"][0]["msg"] == result["msg"]
+    for marker in ("sernum", SERNUM, DST, ONT, "1/1/5/1", "pon", "GPON MGT error 225"):
+        assert marker in result["msg"], result["msg"]
+    assert device.writes == []
+    assert len(result["reads"]) == 1 and "sernum" in result["reads"][0]["reason"]
+
+
+def test_the_write_of_a_taken_serial_is_refused_before_anything_is_sent(monkeypatch):
+    full = whole_reads(monkeypatch, "equipment_onts")
+    device = Device([sernum_line(ONT)], full=full)
+    result = run_change(monkeypatch, MERGED_WITH_SERIAL, device, check_mode=False)
+    assert result.get("failed") and ONT in result["msg"]
+    assert device.writes == [] and device.lines == [sernum_line(ONT)]
+
+
+def test_the_same_serial_under_an_ont_of_another_pon_is_accepted(monkeypatch):
+    """What the device accepted live: the rule is per PON, not per device."""
+    full = whole_reads(monkeypatch, "equipment_onts")
+    device = Device([sernum_line(OTHER_PON + "/30")], full=full)
+    result = run_change(monkeypatch, MERGED_WITH_SERIAL, device)
+    assert not result.get("failed"), result
+    assert all(step["status"] == "ok" for step in result["steps"])
+    assert result["changed"] and any(SERNUM in command for step in result["steps"]
+                                     for command in step["commands"])
+
+
+def test_two_new_onts_of_one_pon_may_not_share_a_serial(monkeypatch):
+    """The rule is not only about the device: the earlier entry of the call puts the
+    serial on the PON before the later one reaches the device, so the later is refused."""
+    full = whole_reads(monkeypatch, "equipment_onts")
+    device = Device([], full=full)
+    config = {"interfaces": [{"ont_idx": ONT, "sw_ver_pland": "auto", "sernum": SERNUM},
+                             {"ont_idx": DST, "sw_ver_pland": "auto", "sernum": SERNUM}]}
+    result = run_change(monkeypatch, {"operations": [{"state": "merged", "config": {"equipment_onts": config}}]},
+                        device)
+    assert result.get("failed") and DST in result["msg"] and ONT in result["msg"], result["msg"]
+    assert device.writes == []
+
+
+def test_a_call_naming_no_serial_never_reads_for_the_rule(monkeypatch):
+    """No step names the field: no pre-check read, the call reads and computes as before
+    (the holder of the serial sits unused on the same PON)."""
+    full = whole_reads(monkeypatch, "equipment_onts")
+    device = Device([sernum_line(ONT)], full=full)
+    result = run_change(monkeypatch, {"operations": [{"state": "merged", "config": {"equipment_onts": {
+        "interfaces": [{"ont_idx": DST, "sw_ver_pland": "auto"}]}}}]}, device)
+    assert not result.get("failed"), result
+    assert all("reason" not in read for read in result["reads"])
+
+
+def test_a_taken_serial_is_refused_also_when_a_later_step_removes_the_ont_that_holds_it(monkeypatch):
+    """The create comes before its delete (as in a move): when the device is to see the
+    create, the ONT holding the serial is still there, so this stays a conflict (the
+    refusal message tells the caller to remove that ONT first)."""
+    full = whole_reads(monkeypatch, "equipment_onts")
+    device = Device([sernum_line(ONT)], full=full)
+    ops = MERGED_WITH_SERIAL["operations"] + [{"state": "deleted", "config": {
+        "equipment_onts": {"interfaces": [{"ont_idx": ONT}]}}}]
+    result = run_change(monkeypatch, {"operations": ops}, device)
+    assert result.get("failed") and ONT in result["msg"]
+    assert [step["status"] for step in result["steps"]] == ["failed", "not_run"]
+    assert device.writes == []
+
+
+def test_a_serial_reused_after_the_ont_holding_it_is_deleted_is_accepted(monkeypatch):
+    """The form the device accepts: the earlier step removes the holder, so the create
+    finds the PON free for the serial."""
+    full = whole_reads(monkeypatch, "equipment_onts")
+    device = Device([sernum_line(ONT)], full=full)
+    ops = [{"state": "deleted", "config": {"equipment_onts": {"interfaces": [{"ont_idx": ONT}]}}}] \
+        + MERGED_WITH_SERIAL["operations"]
+    result = run_change(monkeypatch, {"operations": ops}, device)
+    assert not result.get("failed"), result
+    assert all(step["status"] == "ok" for step in result["steps"])
+
+
+def test_offline_refuses_a_taken_serial_from_the_given_state(monkeypatch):
+    """No device: the given running_config already shows the conflict; the rule names the
+    holder and no read happened at all."""
+    full = whole_reads(monkeypatch, "equipment_onts")
+    running = {"equipment_onts": gathered_whole(monkeypatch, "equipment_onts", [sernum_line(ONT)], full)}
+    args = dict(MERGED_WITH_SERIAL, running_config=running)
+    result = run_change(monkeypatch, args, NoDevice())
+    assert result.get("failed") and ONT in result["msg"] and "GPON MGT error 225" in result["msg"]
+    assert result["changed"] is False and not result.get("reads")
+
+
+def test_the_pre_check_read_of_the_rule_counts_once_in_reads(monkeypatch):
+    """Accepted on another PON: the rule still read its section once, whole, next to the
+    targeted family reads, with its reason."""
+    full = whole_reads(monkeypatch, "equipment_onts")
+    device = Device([sernum_line(OTHER_PON + "/30")], full=full)
+    result = run_change(monkeypatch, MERGED_WITH_SERIAL, device)
+    assert not result.get("failed"), result
+    pre = [read for read in result["reads"] if "reason" in read]
+    assert len(pre) == 1 and pre[0]["resource"] == "equipment_onts" and pre[0]["instances"] == "all"
+    assert "sernum" in pre[0]["reason"]

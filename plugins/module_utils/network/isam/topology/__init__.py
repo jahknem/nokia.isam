@@ -79,7 +79,7 @@ def export_catalog():
     # Option name -> profile type, for the families whose options name profiles.
     profile_references = {resource: dict(FAMILIES[family["profile_references"]]["reference_fields"])
                           for resource, family in sorted(FAMILIES.items()) if family.get("profile_references")}
-    typed_references, creates, created_with, requires = [], {}, [], []
+    typed_references, creates, created_with, requires, unique = [], {}, [], [], []
     for resource, family in sorted(FAMILIES.items()):
         for section, spec in family["sections"].items():
             for field, target in spec.get("references", {}).items():
@@ -106,6 +106,11 @@ def export_catalog():
                                  "target_resource": target_resource, "target_section": target_section,
                                  "target_kind": need.get("kind"), "source_kind": need.get("for"),
                                  "evidence": need["evidence"]})
+            # A field the device takes once per scope instance (relations README);
+            # isam_change checks such a rule against the device before writing.
+            for entry in spec.get("unique", ()):
+                unique.append({"resource": resource, "section": section, "field": entry["field"],
+                               "scope": entry["scope"], "evidence": entry["evidence"]})
     return {"schema_version": SCHEMA_VERSION, "bindings": deepcopy(bindings), "objects": objects,
             "relationships_exhaustive": False,
             # TARGETED_GATHER covers access-side resource families, not every
@@ -119,6 +124,7 @@ def export_catalog():
             "creates": creates,
             "created_with": created_with,
             "requires": requires,
+            "unique": unique,
             "global_resources": list(scopes.GLOBAL_RESOURCES),
             "global_settings": deepcopy(scopes.GLOBAL_SETTINGS),
             "section_scopes": {"%s.%s" % key: value for key, value in sorted(section_scope.items())},
