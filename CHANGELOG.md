@@ -16,16 +16,21 @@
 - Check mode reads every instance a step names once per family (the targeted reads of
   `gathered`; families compared against the whole family, whole), then computes every step
   against that read offline, so the commands equal those of the family modules called one
-  by one (pinned step by step for moving an ONT), with each instance read once instead of
-  once per step.
+  by one (pinned step by step: for a move of an ONT and for every supported family in each
+  of `merged`, `replaced` and `deleted`), with each instance read once instead of once per
+  step.
 - Offline with `running_config` (per family the configuration as `gathered` returns it):
   the same computation against the given state, no device access, nothing sent; the action
   plugin runs it without opening the connection. A caller computing locally with the same
-  collection version gets what check mode gets from a device holding that state.
+  collection version gets what check mode gets from a device holding that state (pinned
+  per family and state; except `isam_arp_relay` and `isam_dhcp_relay`, whose families have
+  no offline action states — their modules take `running_config` for `parsed` only).
 - A write runs every step through its family's own write path, as the family module does:
   against the device as it is after the previous steps (the device creates an ONT's ANI
   and NTP entries itself, so a later step can have less to send), with its write
-  verification. After a failed step the later steps are not run.
+  verification. After a failed step the later steps are not run (pinned: a created
+  profile, a removed ONT with the `equipment_onts` shutdown verification, a replaced
+  field — same commands per step, same device after the write as the family modules).
 - Values the family argspecs mark `no_log` are masked in the result.
 - Design and measurements: `docs/isam-change-design.md`.
 

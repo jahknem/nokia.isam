@@ -263,14 +263,24 @@ The caller decides the behaviour per call, as with the family modules:
 
 ## Validation
 
-1. **Unit, nokia.isam** (done, `test_isam_change.py`): for a move of a synthetic ONT, the
+1. **Unit, nokia.isam** (done, `test_isam_change.py`, `test_isam_change_families.py`): for a move of a synthetic ONT, the
    per-step family module calls (fake device) and `isam_change` in check mode give the
    same commands per step, with every instance read once; offline against the same state
    gives the same commands without any device access (also through the action plugin).
-   Plus: a write against a device that creates an entry itself (that step sends nothing,
-   every step verified, a second check finds nothing to do), a failed step (later steps
-   not run), masked `no_log` values (request and given state), the refusals. Open:
-   fixtures from the lab's captures, every state for every family.
+   Now pinned for every supported family and every state (`merged`, `replaced`,
+   `deleted`): check mode equals the per-step family module calls step by step, offline
+   equals check mode with a neighbour instance in the given state (one case per family
+   and state, `test_isam_change_families.py`); a write (created profile, removed ONT
+   with the `equipment_onts` shutdown verification, replaced field) sends the same
+   commands per step and leaves the same device as the family module calls. Plus (as
+   before): a write against a device that creates an entry itself (that step sends
+   nothing, a second check finds nothing to do), a failed step (later steps not run),
+   masked `no_log` values (request and given state), the refusals. Two family
+   behaviours stand out: `isam_arp_relay` and `isam_dhcp_relay` have no offline action
+   states (plain netcommon `ResourceModule`, `running_config` only for `parsed`), so
+   their offline cases are marked xfail; an identity-only `deleted` on `pon_interfaces`
+   computes nothing there by its own contract (hardware resource) and is pinned as the
+   equality it is. Open: fixtures from the lab's captures.
 2. **the caller playbook tests** with a fixture module in place of `isam_change`.
 3. **Live, check only, ISAM-LAB-01**: the same change set with the old playbook and the
    new one; identical lines per step; time of both.

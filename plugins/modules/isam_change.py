@@ -82,6 +82,9 @@ options:
       - Per family, its current configuration as C(gathered) of its module returns it (a
         list or a mapping; C([]) or C({}) for none). Every family any operation names must
         be given.
+      - Not available for C(isam_arp_relay) and C(isam_dhcp_relay); those families have no
+        offline action states (their modules take I(running_config) for C(parsed) only),
+        so an operation naming them with O(running_config) fails.
     type: dict
 notes:
   - Supports check mode.
