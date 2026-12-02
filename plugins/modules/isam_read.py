@@ -164,7 +164,10 @@ reads:
       description: For C(status=error), C(invalid_request), C(unsupported_resource) or C(read_failed).
       type: str
     error_detail:
-      description: For C(error=invalid_request), what is wrong with the request.
+      description:
+        - For C(error=invalid_request), what is wrong with the request. For a failed
+          read, the short reason of the failure — the first line of the exception,
+          stripped, at most 200 characters.
       type: str
     collected_at:
       description: UTC time the read finished.

@@ -28,7 +28,7 @@ description:
     every line of a card). The bridge port and VLAN ports of up to 32 UNIs are read
     from each UNI's own bridge configuration instead (scoped, no device-wide table).
   - A section the measured read plan marks as cheaper to read as a whole family (a
-    few small families, and interface ports from 40 instances) is read once with
+    few small families, and interface ports from 400 instances) is read once with
     C(flat detail) for all its instances. Presence comes from the family's parser,
     absence only from a complete reply that names no line of the instance; every other
     instance is read targeted. Sections no read can show are not read and named as
@@ -140,7 +140,9 @@ refresh:
       description: Sections and child kinds the card-type rules exclude, with the reason.
       type: list
     gaps:
-      description: Everything that kept the refresh incomplete, each with a reason.
+      description:
+        - Everything that kept the refresh incomplete, each with a reason. The gap of
+          a failed read also carries its short reason (C(error_detail), from the read).
       type: list
     sections_requested:
       description: >-

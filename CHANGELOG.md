@@ -80,7 +80,29 @@
   (`topology/needs.py`) used by both; `relations/` stays pure data.
 - Those VLANs are dependencies of the subtree like the profiles: read by exact identity
   (`meta.references`), a VLAN not read is a gap (`not_read`), one the device confirms
-  absent is known (`absent`), each read once (`references` outcome).
+  absent is known (`absent`), each read once (`references` outcome). The entries of the
+  requiring section are taken the way `isam_read` hands them — the family's facts, one
+  instance list per section (ISAM-HOST-01 2026-12-02: a real `bridges.port` read returns
+  `{"port": [...]}`, not a bare list) — for the `references` options and the `need`
+  rules alike.
+
+### Reads: a failed read says why
+
+- `isam_read`/`read.read_one` ended a failed read with `error: read_failed` and nothing
+  else (ISAM-HOST-01 2026-12-02, AWX job, read only: a PON refresh lost 489 sections to
+  `read_read_failed` with no reason anywhere). A failed read now keeps `error_detail`:
+  the exception's first line, stripped, at most 200 characters. The refresh copies it
+  into the gap entries of that read's ids, so a `read_read_failed` gap names the
+  failure (e.g. `command timeout triggered, timeout value is 30 secs.`).
+
+### Refresh: interface ports stay targeted on a large MSAN
+
+- The family read of interface ports (`info configure interface port detail flat`, used
+  from `min_ids` ids of one refresh) was taken from 40 instances; that threshold came
+  from a smaller MSAN (13.5 s). ISAM-HOST-01 2026-12-02 (AWX job, read only): the same
+  read took 88 s (1280 ONTs with their UNIs and VLAN ports) against about 0.28 s per
+  targeted id — break-even about 314 ids, times 1.25 as for the ONT families: from 400.
+  A full PON (17 ONTs, 101 interface ids) is read targeted.
 
 ### Fix: `isam_ani_onts` renders a threshold the way the device prints it
 

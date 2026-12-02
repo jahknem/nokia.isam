@@ -410,6 +410,7 @@ def reference_reads(read_results):
     """
     from .graph import _references
     from .needs import derived_targets
+    from ..read import _section_items
     fields = _profile_fields()
     profiles, other = set(), {}
     for result in read_results:
@@ -421,8 +422,11 @@ def reference_reads(read_results):
             for kind, name, _field in _references(data, fields[resource]):
                 if kind and name:
                     profiles.add((kind, name))
-        spec = (FAMILIES.get(resource) or {}).get("sections", {}).get(result.get("section") or "config", {})
-        rows = data if isinstance(data, list) else [data]
+        section = result.get("section") or "config"
+        spec = (FAMILIES.get(resource) or {}).get("sections", {}).get(section, {})
+        # The items of the requiring section as read.py takes them: a list family's data
+        # is its list, a multi-section family's data holds one list per section.
+        rows = _section_items(data, section)
         for option, target in (spec.get("references") or {}).items():
             for row in rows:
                 value = row.get(option) if isinstance(row, dict) else None
@@ -503,7 +507,7 @@ def _object_existence(objects, raw, discovery_results):
         if item.get("status") == "ok":
             for child in item.get("children") or ():
                 note((item["child_kind"], child if isinstance(child, str) else tuple(child)), "present")
-    for read, value, status, _reason in raw:
+    for read, value, status, _reason, _detail in raw:
         spec = FAMILIES[read["resource"]]["sections"][read["section"]]
         if not spec.get("creates") or status not in ("present", "absent"):
             continue
@@ -541,16 +545,18 @@ def _created_with_card(context, read, value):
 
 
 def _classify(result, value):
+    """(status, reason, error_detail) of one requested identity in one read result; a
+    failed read carries its short reason (read.read_one ``error_detail``)."""
     if result.get("status") == "error":
-        return "gap", "read_%s" % (result.get("error") or "failed")
+        return "gap", "read_%s" % (result.get("error") or "failed"), result.get("error_detail")
     if value in (result.get("returned_ids") or []):
-        return "present", None
+        return "present", None, None
     if value in (result.get("confirmed_absent_ids") or []):
-        return "absent", None
+        return "absent", None, None
     for item in result.get("dependency_gaps") or ():
         if isinstance(item, dict) and item.get("id") == value and item.get("dependency_gap"):
-            return "gap", "dependency_gap:%s" % item["dependency_gap"]
-    return "gap", "unverified"
+            return "gap", "dependency_gap:%s" % item["dependency_gap"], None
+    return "gap", "unverified", None
 
 
 def _absent_lineage(owners, existence):
@@ -621,19 +627,21 @@ def evaluate(root, discovery_results, read_results, now=None, max_age_seconds=30
     for read in wanted:
         got = results.get((read["resource"], read["section"]))
         for value in read["ids"]:
+            detail = None
             if not got:
                 status, reason = "gap", "not_read"
             else:
                 status, reason = "gap", "unverified"
                 for result in got:
                     if value in (result.get("ids") or []) or result.get("status") == "error":
-                        status, reason = _classify(result, value)
+                        status, reason, detail = _classify(result, value)
                         if status != "gap":
+                            detail = None
                             break
-            raw.append((read, value, status, reason))
+            raw.append((read, value, status, reason, detail))
     existence = _object_existence(objects, raw, discovery_results)
     sections = []
-    for read, value, status, reason in raw:
+    for read, value, status, reason, detail in raw:
         spec = FAMILIES[read["resource"]]["sections"][read["section"]]
         owners = read["meta"]["objects"][value]
         if reason == "unverified" and _created_with_card(context, read, value):
@@ -665,6 +673,9 @@ def evaluate(root, discovery_results, read_results, now=None, max_age_seconds=30
                      "section": read["section"], "id": value, "status": status}
             if reason:
                 entry["reason"] = reason
+            if status == "gap" and detail:
+                # The failed read says why (read.read_one error_detail): the gap carries it.
+                entry["error_detail"] = detail
             sections.append(entry)
             if status == "gap":
                 gaps.append(dict(entry))
@@ -684,10 +695,12 @@ def evaluate(root, discovery_results, read_results, now=None, max_age_seconds=30
         if not (result.get("meta") or {}).get("references"):
             continue
         for value in result.get("ids") or []:
-            status, reason = _classify(result, value)
+            status, reason, detail = _classify(result, value)
             entry = {"resource": result.get("resource"), "section": result.get("section"), "id": value, "status": status}
             if reason:
                 entry["reason"] = reason
+                if detail:
+                    entry["error_detail"] = detail
                 gaps.append(dict(entry))
             references.append(entry)
     gaps += [{"kind": kind, "identity": list(identity) if isinstance(identity, tuple) else identity,
