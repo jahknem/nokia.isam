@@ -105,10 +105,6 @@
   stay per-root (a root served from the cache reports the sources it read or reused);
   the new top-level `stats` counts the whole task (`seconds`, and `commands_sent` with
   every shared command counted once).
-- The discovery records embedded in the outcome no longer carry their wall-clock
-  `collected_at`: two runs of one root read at different times, and the run is the
-  freshness window (its length is in `stats.seconds`); the times of a run now live
-  only in its statistics.
 
 ### Reads: a failed read says why
 

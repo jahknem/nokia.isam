@@ -194,10 +194,7 @@ refresh:
       type: list
       elements: str
     discovery:
-      description:
-        - The discovery records (see isam_topology_discovery), without their read time
-          — the time a source was read belongs to the run (its length is in
-          C(stats.seconds)); the freshness decision was made inside the run.
+      description: The discovery records (see isam_topology_discovery).
       type: list
     stats:
       description: Run statistics (seconds, discovery rounds and requests, source reads, probed relations and probes, configuration reads, ids read).

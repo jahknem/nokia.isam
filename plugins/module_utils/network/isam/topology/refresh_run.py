@@ -14,9 +14,11 @@ The freshness window of the evaluation is the run itself: discovery collected du
 the run is fresh for as long as the run took, and nothing from before the run counts.
 
 Several roots in one task (run_roots): the roots run back to back on one connection,
-sharing the reply cache, so a command several roots need goes to the device once. A
-cached reply costs no command; the discovery records are still produced per root and
-round, so each root keeps its own freshness window and its own statistics.
+sharing the reply cache, the discovery sources cache and the family-read cache, so a
+command several roots need - or one that failed - goes to the device once for the whole
+task. A cached reply costs no command; the discovery records are still produced per root
+and round (with their read time) and the statistics stay per root, while the freshness
+window is the whole task.
 """
 
 from __future__ import absolute_import, division, print_function
@@ -312,11 +314,7 @@ def _run(module, root, sections, data, enumeration, shared, allow_broad_read, ta
     outcome = refresh.evaluate(root, discovery, results, now=_utc(finished),
                                max_age_seconds=int(finished - task_started) + 5,
                                collected_since=_utc(task_started - 1), context=context, sections=sections)
-    # The record's read time belongs to the run, not to the outcome: it is wall-clock and
-    # differs between any two runs of one root (the run's length is in stats.seconds; the
-    # freshness decision itself was made above, inside the run).
-    outcome["discovery"] = [dict((key, value) for key, value in item.items() if key != "collected_at")
-                            for item in discovery]
+    outcome["discovery"] = discovery
     drift = [dict(parent=item["parent"], child_kind=item["child_kind"], **item["rule_drift"])
              for item in discovery if item.get("rule_drift")]
     if drift:
