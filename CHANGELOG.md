@@ -35,6 +35,15 @@
 - Values the family argspecs mark `no_log` are masked in the result.
 - Design and measurements: `docs/isam-change-design.md`.
 
+### Fix: `isam_ani_onts` renders a threshold the way the device prints it
+
+- The flat read prints `lower-optical-th -28`; the parse keeps the threshold as a number,
+  so a value read as `-28` was rendered back as `-28.0` (live, ISAM-LAB-01,
+  2026-12-02). The template now renders whole numbers without the `.0` tail (`-28`) and
+  keeps real fractions (`-25.5`); parse -> render -> parse is stable and a create sends
+  the value exactly as the device prints it. The comparison was already numeric, so
+  idempotence and write verification are unchanged.
+
 ## 1.3.1
 
 ### Fix: `isam_ethernet_onts` admin-state down is the unprinted default

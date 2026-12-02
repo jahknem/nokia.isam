@@ -11,6 +11,7 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.fact
 )
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.rm_templates.ani_onts import (
     Ani_ontsTemplate,
+    _cli_number,
 )
 
 
@@ -92,7 +93,8 @@ class Ani_onts(IsamResourceModule):
         for field, cli in self.THRESHOLDS:
             wanted, current = want.get(field), have.get(field)
             if wanted is not None and (current is None or not self._same(wanted, current)):
-                parts.append("%s %s" % (cli, wanted))
+                # the number the way the device prints it (-28, not -28.0; ISAM-LAB-01 2026-12-02)
+                parts.append("%s %s" % (cli, _cli_number(wanted)))
             elif wanted is None and current is not None and self.state in ("replaced", "overridden"):
                 parts.append("no %s" % cli)
         if parts or not have:
