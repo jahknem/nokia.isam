@@ -56,6 +56,37 @@ Not a goal:
   reads of `read.py`, the family config classes with their own execution paths
   (`equipment_onts.run_commands`, `bridges.execute_module`), write verification.
 
+## Prior art
+
+Checked 2026-12-02 (sources below):
+
+* **Resource-module collections** (cisco.ios, cisco.nxos, arista.eos, junipernetworks.junos,
+  ...): one module per resource; none takes several resources. Ordering across resources
+  (VLANs before L2 interfaces) is the playbook author's job.
+* **`ansible.netcommon.network_resource`**: a generic front for the platform resource
+  modules, still one resource per call (`name`, `config`, `state`).
+* **`network.base`** (Red Hat validated content), role `deploy`: one host_vars file per
+  resource, a loop with `network_resource` over the files as `find` returns them, state
+  `merged` by default. That is the caller's step loop without any dependency order.
+* **`nokia.srlinux.config`**: one call with `update`, `replace` and `delete` lists of
+  paths and values; check mode is the device's `diff`, a write is one transaction in the
+  candidate datastore (`confirm_timeout`). The order inside a call is fixed (deletes,
+  replaces, updates); dependencies are the device's business at commit. The ISAM has no
+  candidate configuration, so this model does not carry over.
+* **`cisco.nso.nso_config`**: one `data` tree for any amount of configuration; deletions
+  are marked per list entry (`__state: absent`). NSO diffs against its own copy of the
+  device configuration; for CLI devices the NED orders the commands by YANG schema order
+  and dependency annotations (`tailf:cli-diff-dependency`), removals reversed. This is the
+  closest match: `write_steps` plays the part of the NED ordering.
+
+`isam_change` keeps the resource-module contract (state per call, content per family)
+and adds what NSO's NEDs do for CLI devices: the order across resources.
+
+Sources: docs.ansible.com (`ansible.netcommon.network_resource`, `cisco.nso.nso_config`),
+github.com/redhat-cop/network.base (`roles/deploy/tasks`),
+github.com/nokia/srlinux-ansible-collection (`plugins/modules/config.py`),
+nso-docs.cisco.com (CLI NED development, `tailf:cli-diff-dependency`).
+
 ## Interface
 
 The same contract as the resource modules: `state` says what to do, `config` names only
