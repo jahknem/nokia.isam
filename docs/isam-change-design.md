@@ -277,8 +277,9 @@ The caller decides the behaviour per call, as with the family modules:
    nothing, a second check finds nothing to do), a failed step (later steps not run),
    masked `no_log` values (request and given state), the refusals. Two family
    behaviours stand out: `isam_arp_relay` and `isam_dhcp_relay` have no offline action
-   states (plain netcommon `ResourceModule`, `running_config` only for `parsed`), so
-   their offline cases are marked xfail; an identity-only `deleted` on `pon_interfaces`
+   states (plain netcommon `ResourceModule`, `running_config` only for `parsed`), so a
+   call naming one with `running_config` is refused before anything is computed; an
+   identity-only `deleted` on `pon_interfaces`
    computes nothing there by its own contract (hardware resource) and is pinned as the
    equality it is. Open: fixtures from the lab's captures.
 1a. **Live, ISAM-LAB-01, 2026-12-02** (done): an ONT moved 1/1/5/1/9 -> 1/1/5/3/9 and

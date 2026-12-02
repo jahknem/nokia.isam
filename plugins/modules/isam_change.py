@@ -84,7 +84,8 @@ options:
         be given.
       - Not available for C(isam_arp_relay) and C(isam_dhcp_relay); those families have no
         offline action states (their modules take I(running_config) for C(parsed) only),
-        so an operation naming them with O(running_config) fails.
+        so a call naming one of them with O(running_config) is refused before anything is
+        computed.
     type: dict
 notes:
   - Supports check mode.

@@ -23,8 +23,9 @@
   the same computation against the given state, no device access, nothing sent; the action
   plugin runs it without opening the connection. A caller computing locally with the same
   collection version gets what check mode gets from a device holding that state (pinned
-  per family and state; except `isam_arp_relay` and `isam_dhcp_relay`, whose families have
-  no offline action states — their modules take `running_config` for `parsed` only).
+  per family and state). A call naming a family without offline action states
+  (`isam_arp_relay`, `isam_dhcp_relay` — their modules take `running_config` for
+  `parsed` only) is refused before anything is computed, naming the families.
 - A write runs every step through its family's own write path, as the family module does:
   against the device as it is after the previous steps (the device creates an ONT's ANI
   and NTP entries itself, so a later step can have less to send), with its write

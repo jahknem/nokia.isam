@@ -158,21 +158,14 @@ FAMILY_STATES = [(family, state) for family in sorted(CASES) for state in ("merg
 # isam_arp_relay and isam_dhcp_relay have no offline action states: their config classes
 # sit on netcommon's plain ResourceModule (which only reads running_config for parsed),
 # their facts classes always read the connection, and their argspecs even make config
-# and running_config mutually exclusive (parsed only). isam_change cannot compute them
-# offline; check mode is pinned for them regardless.
+# and running_config mutually exclusive (parsed only). isam_change refuses a call naming
+# them with running_config before anything is computed (below); check mode is pinned for
+# them as for every other family.
 NO_OFFLINE_FAMILIES = ("isam_arp_relay", "isam_dhcp_relay")
 
 
-def no_offline_reason(family):
-    return ("%s has no offline action states: its config class sits on netcommon's plain "
-            "ResourceModule (running_config is only read for parsed), its facts class always reads the "
-            "connection, and its argspec makes config and running_config mutually exclusive" % family)
-
-
 def offline_params():
-    return [pytest.param(family, state, marks=pytest.mark.xfail(strict=True, reason=no_offline_reason(family)))
-            if family in NO_OFFLINE_FAMILIES else pytest.param(family, state)
-            for family, state in FAMILY_STATES]
+    return [pytest.param(family, state) for family, state in FAMILY_STATES if family not in NO_OFFLINE_FAMILIES]
 
 
 def family_module(family):
@@ -239,7 +232,8 @@ def test_check_mode_equals_the_family_modules_for_every_family_and_state(monkeyp
         assert marker not in json.dumps([step["commands"] for step in result["steps"]])
 
 
-@pytest.mark.parametrize("family,state", offline_params(), ids=["%s/%s" % fs for fs in FAMILY_STATES])
+@pytest.mark.parametrize("family,state", offline_params(),
+                         ids=["%s/%s" % (f, s) for f, s in FAMILY_STATES if f not in NO_OFFLINE_FAMILIES])
 def test_offline_equals_check_mode_for_every_family_and_state(monkeypatch, family, state):
     """Offline (running_config, the family as its module gathers it, with the neighbour
     in it) gives the same steps and commands as check mode, and no device access at all:
@@ -259,6 +253,40 @@ def test_offline_equals_check_mode_for_every_family_and_state(monkeypatch, famil
     assert offline["changed"] is False and offline["reads"] == []
     for marker in case["sibling_markers"]:
         assert marker not in json.dumps([step["commands"] for step in offline["steps"]])
+
+
+@pytest.mark.parametrize("family,state", [(f, s) for f in NO_OFFLINE_FAMILIES for s in ("merged", "replaced", "deleted")],
+                         ids=["%s/%s" % (f, s) for f in NO_OFFLINE_FAMILIES for s in ("merged", "replaced", "deleted")])
+def test_offline_refuses_a_family_without_offline_action_states(monkeypatch, family, state):
+    """The whole call is refused before anything is computed, naming the family;
+    nothing is read, nothing is sent (the fake device doubles as the witness)."""
+    case = CASES[family]
+    full = whole_reads(monkeypatch, family)
+    lines = case["lines"] + case["sibling"]
+    running = {family: gathered_whole(monkeypatch, family, lines, full)}
+    device = Device(lines, full=full)
+    result = run_change(monkeypatch, {"operations": [{"state": state, "config": {family: case[state]}}],
+                                      "running_config": running}, device)
+    assert result.get("failed"), result
+    assert family in result["msg"] and "cannot be computed offline; check them on the device" in result["msg"], result
+    assert result["changed"] is False
+    assert not result.get("steps"), result  # refused before the steps are computed
+    assert device.commands == [] and device.writes == []
+
+
+def test_offline_refuses_the_whole_call_when_only_one_family_cannot_be_computed(monkeypatch):
+    """A call naming an offline-capable family together with one that is not: the whole
+    call is refused, so the offline-capable family is not computed against a state the
+    caller would then doubt."""
+    lines = CASES["ani_onts"]["lines"] + CASES["ani_onts"]["sibling"]
+    running = {"ani_onts": gathered_whole(monkeypatch, "ani_onts", lines, whole_reads(monkeypatch, "ani_onts")),
+               "isam_arp_relay": CASES["isam_arp_relay"]["merged"]}
+    device = Device(lines)
+    result = run_change(monkeypatch, {"operations": [{"state": "merged", "config": {
+        "ani_onts": CASES["ani_onts"]["merged"], "isam_arp_relay": CASES["isam_arp_relay"]["merged"]}}],
+        "running_config": running}, device)
+    assert result.get("failed") and "isam_arp_relay cannot be computed offline" in result["msg"], result
+    assert device.commands == [] and device.writes == []
 
 
 def test_every_case_actually_has_commands_to_compute(monkeypatch):

@@ -20,9 +20,10 @@ config class with that state, as if its module had been called with it. What thi
 * offline (``running_config``, per family the current configuration as ``gathered``
   returns it): the same computation against the given state, without a device. A caller
   computing locally with the same collection version gets exactly what the check computes
-  from the device holding that state. Not for ``isam_arp_relay``/``isam_dhcp_relay``:
-  those config classes sit on netcommon's plain ResourceModule (``running_config`` is
-  only read for ``parsed``) and their facts classes always read the connection;
+  from the device holding that state. Refused before anything is computed for families
+  without offline action states (``offline_capable``: isam_arp_relay, isam_dhcp_relay sit
+  on netcommon's plain ResourceModule, which reads running_config for ``parsed`` only
+  and the connection for the action states);
 * a write runs every step through its family's own write path, as the family module
   does: it reads the step's instances as they are after the previous steps (the device
   creates objects itself; an ONT brings its ANI TCA entry, NTP ONT, queues), sends what
@@ -87,6 +88,7 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.config.ntp
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.config.pon_interfaces.pon_interfaces import Pon_interfaces
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.config.qos_interfaces.qos_interfaces import Qos_interfaces
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.config.qos_profiles.qos_profiles import Qos_profiles
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.resource_module import IsamResourceModule
 
 # resource -> (config class, argspec class): the families an operation may name.
 FAMILIES = {
@@ -110,6 +112,17 @@ _PHASE = {"merged": "create", "replaced": "create", "deleted": "delete"}
 
 class ChangeError(ValueError):
     """A request the module refuses before reading or sending anything."""
+
+
+def offline_capable(resource):
+    """Whether the family computes action states against ``running_config`` offline.
+
+    That is the offline path of ``IsamResourceModule`` (no connection, running_config as
+    the current state); netcommon's plain ResourceModule reads running_config for
+    ``parsed`` only and reads the connection for the action states, so families not on
+    IsamResourceModule (isam_arp_relay, isam_dhcp_relay) cannot be computed offline.
+    """
+    return issubclass(FAMILIES[resource][0], IsamResourceModule)
 
 
 class StepFailed(Exception):
@@ -368,6 +381,9 @@ def _computed(module, steps, state_of, reads):
 
 def _offline(module, steps, running):
     """Every step against the given state; never reads or writes the device."""
+    unable = sorted({step["resource"] for step in steps if not offline_capable(step["resource"])})
+    if unable:
+        raise ChangeError("%s cannot be computed offline; check them on the device" % ", ".join(unable))
     if not isinstance(running, dict):
         raise ChangeError("running_config names, per family, its current configuration as gathered returns it")
     missing = sorted(set(step["resource"] for step in steps) - set(running))
