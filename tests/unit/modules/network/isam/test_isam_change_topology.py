@@ -8,7 +8,7 @@ Three parts:
 * A device that enforces the requirements itself, with the errors the lab ISAM gave
   (ISAM-LAB-01): isam_change gets through it; the same family calls in a wrong order
   do not, so the device rules do bite.
-* Requirements on the device (to be implemented; strict xfail until then): an object a
+* Requirements on the device: an object a
   step requires (its parent ONT, a VLAN, a referenced QoS profile, the UNI's upstream
   bandwidth) that is neither on the device nor created by an earlier step of the same
   call. The contract, the same in check mode, offline and before a write:
@@ -24,7 +24,9 @@ Three parts:
     entries, again each object once; in check mode and offline every other step is computed as usual (status ok,
     its commands), in a write nothing is sent at all.
   Positive counterparts pin that the check does not refuse what the device has or what
-  the call creates first.
+  the call creates first. An object an earlier step of the same call removes is missing
+  for a later step, and what cannot be checked (offline: a family the given state does not
+  give) is never passed over in silence: a warning names it (strict xfail until then).
 """
 import json
 import re
@@ -38,7 +40,7 @@ from . import targeted_harness as harness
 from .test_isam_change import DST, Device, run_change
 
 UNI = DST + "/1/1"
-NOT_YET = pytest.mark.xfail(strict=True, reason="isam_change does not check the requirements of a step on the device yet")
+GAP = pytest.mark.xfail(strict=True, reason="requirements check: open review finding")
 
 
 # --- order ----------------------------------------------------------------------------------
@@ -188,7 +190,7 @@ def test_the_same_calls_in_the_wrong_order_are_refused_by_that_device(monkeypatc
     assert result.get("failed") and "invalid ONT ifIndex" in result["msg"], result
 
 
-# --- requirements on the device (to be implemented) ------------------------------------------
+# --- requirements on the device -------------------------------------------------------------
 
 def _missing(result):
     return list(result.get("missing") or [])
@@ -214,7 +216,6 @@ BRIDGE_ONLY = {"bridges": {"port": [{"port": UNI, "vlan_id": [{"id": "10"}]}]}}
 QOS_ONLY = {"qos_interfaces": [{"name": "ont:" + DST, "scheduler_node": "name:SN_Alpha"}]}
 
 
-@NOT_YET
 @pytest.mark.parametrize("check_mode", [True, False])
 def test_a_slot_whose_ont_is_missing_is_refused(monkeypatch, check_mode):
     device = Device([])
@@ -235,7 +236,6 @@ def test_a_slot_whose_ont_the_call_creates_first_is_not_refused(monkeypatch):
     assert not _missing(result)
 
 
-@NOT_YET
 @pytest.mark.parametrize("check_mode", [True, False])
 def test_a_bridge_port_vlan_the_device_lacks_is_refused(monkeypatch, check_mode):
     # relations/bridges.py: a port joins only an existing VLAN (VLAN MGT error 81).
@@ -256,7 +256,6 @@ FORWARDED = {"bridges": {"port": [{"port": UNI, "vlan_id": [{"id": "10", "l2fwde
 UNI_LINES = ["configure equipment ont slot %s/1 planned-card-type ethernet plndnumdataports 1 plndnumvoiceports 0" % DST]
 
 
-@NOT_YET
 def test_a_forwarding_vlan_the_device_lacks_is_refused(monkeypatch):
     # P5: with l2fwder_vlan the forwarding VLAN must exist (710), not the VLAN id (10).
     device = Device(ONT_LINES + UNI_LINES + VLAN_LINES)
@@ -271,7 +270,6 @@ def test_a_forwarding_vlan_the_device_has_is_not_refused(monkeypatch):
     assert not _missing(result)
 
 
-@NOT_YET
 def test_a_vlan_whose_uni_lacks_an_upstream_bandwidth_profile_is_refused(monkeypatch):
     # P6 (VLAN MGT error 277): relations/bridges.py requires the UNI's qos_interfaces entry
     # with an upstream-queue bandwidth profile before a VLAN is attached.
@@ -289,7 +287,6 @@ def test_a_vlan_whose_uni_bandwidth_the_call_sets_first_is_not_refused(monkeypat
     assert order.index("qos_interfaces") < order.index("bridges")
 
 
-@NOT_YET
 @pytest.mark.parametrize("check_mode", [True, False])
 def test_a_qos_profile_the_device_lacks_is_refused(monkeypatch, check_mode):
     device = Device(ONT_LINES)
@@ -314,7 +311,6 @@ def test_a_qos_profile_the_call_creates_first_is_not_refused(monkeypatch):
         [step["resource"] for step in result["steps"]].index("qos_interfaces")
 
 
-@NOT_YET
 def test_a_profile_chain_with_a_missing_link_is_refused(monkeypatch):
     # The call creates a scheduler-node profile whose shaper is neither on the device nor in the call.
     config = dict(QOS_ONLY, qos_profiles=[{"profile_type": "scheduler-node", "name": "SN_Alpha", "shaper-profile": "name:SH_Missing"}])
@@ -323,7 +319,6 @@ def test_a_profile_chain_with_a_missing_link_is_refused(monkeypatch):
     _refused_for(result, "qos_profiles", lambda id: id == {"profile_type": "shaper", "name": "SH_Missing"}, device)
 
 
-@NOT_YET
 def test_check_mode_shows_everything_that_is_missing_at_once(monkeypatch):
     # Three missing objects for three steps, and a step that needs nothing: the check lists
     # all three (each once) and still computes the independent step.
@@ -345,7 +340,6 @@ def test_check_mode_shows_everything_that_is_missing_at_once(monkeypatch):
     assert device.writes == []
 
 
-@NOT_YET
 def test_one_missing_object_needed_many_times_is_reported_once(monkeypatch):
     # Ten bridge ports of ten ONTs on one VLAN the device lacks: one missing VLAN, needed
     # ten times; the msg and the step name it once, not once per port.
@@ -370,7 +364,6 @@ def test_one_missing_object_needed_many_times_is_reported_once(monkeypatch):
     assert device.writes == []
 
 
-@NOT_YET
 def test_a_write_with_something_missing_sends_nothing_and_lists_the_same(monkeypatch):
     config = {"equipment_onts": SLOT_ONLY["equipment_onts"], "ntp_onts": [{"ont_id": "1/1/5/1/3", "client_state": "on"}]}
     lines = ["configure equipment ont interface 1/1/5/1/3 sw-ver-pland auto admin-state up"]
@@ -382,7 +375,6 @@ def test_a_write_with_something_missing_sends_nothing_and_lists_the_same(monkeyp
     assert all(step["status"] in ("failed", "not_run") for step in written["steps"]), written["steps"]
 
 
-@NOT_YET
 def test_offline_lists_what_the_given_state_lacks(monkeypatch):
     # the caller's local preview: the same list from the stored state, without a device.
     from .test_isam_change import NoDevice
@@ -391,7 +383,6 @@ def test_offline_lists_what_the_given_state_lacks(monkeypatch):
     _refused_for(result, "equipment_onts", lambda id: id == DST, Device([]))
 
 
-@NOT_YET
 def test_the_requirements_are_read_once_in_the_one_read(monkeypatch):
     # Two bridge ports on the same VLAN, one QoS interface: VLAN 10 and the profile are
     # each read once, by exact identity, and never the whole vlans or qos_profiles family
@@ -403,3 +394,33 @@ def test_the_requirements_are_read_once_in_the_one_read(monkeypatch):
     assert not result.get("failed"), result
     vlan_reads = [command for command in device.commands if command.startswith("info configure vlan")]
     assert vlan_reads == ["info configure vlan id 10 flat"] or len(vlan_reads) == 1, device.commands
+
+
+def _warnings(result):
+    return list(result.get("warnings") or []) + [w for step in result.get("steps") or [] for w in step.get("warnings") or []]
+
+
+@GAP
+@pytest.mark.parametrize("check_mode", [True, False])
+def test_an_ont_an_earlier_step_removes_is_missing_for_a_later_slot(monkeypatch, check_mode):
+    # The device has the ONT, but the call removes it before a slot is planned under it: the
+    # device would refuse the slot (P1, invalid ONT ifIndex), so the check must too.
+    device = Device(ONT_LINES)
+    ops = [{"state": "deleted", "config": {"equipment_onts": {"interfaces": [{"ont_idx": DST}]}}},
+           {"state": "merged", "config": SLOT_ONLY}]
+    result = run_change(monkeypatch, {"operations": ops}, device, check_mode=check_mode)
+    _refused_for(result, "equipment_onts", lambda id: id == DST, device)
+    ont = [m for m in _missing(result) if m["resource"] == "equipment_onts"][0]
+    assert [need["step"] for need in ont["needed_by"]] == [1], ont
+
+
+@GAP
+def test_offline_names_a_requirement_the_given_state_cannot_answer(monkeypatch):
+    # the caller's preview gives only some families: the VLAN a port joins cannot be checked without
+    # the vlans family. Nothing is reported missing that nobody saw, but the result says what
+    # went unchecked instead of passing it over.
+    from .test_isam_change import NoDevice
+    running = {"bridges": {"port": []}}
+    result = run_change(monkeypatch, {"state": "merged", "config": BRIDGE_ONLY, "running_config": running}, NoDevice())
+    assert not _missing(result), result
+    assert any("vlans" in w and "running_config" in w for w in _warnings(result)), result
