@@ -237,6 +237,23 @@ ISAM-HOST-01; FLO has no such cards). PON → ONT reads are scoped at about 0.5 
 share the budget. For a whole MSAN the budget falls back to the source, which keeps
 complete-source semantics.
 
+### Measured: whole PON refresh, ISAM-HOST-01, 2026-12-02 (read only)
+
+`isam_refresh` (`feature/isam-change` @ 578b529b), one job per run, AWX job-406481.
+Every run complete except the VLAN-port DHCP relay sections no read can show
+(`not_observable`); the shared definitions include the bridge ports' VLANs.
+
+| Root | Objects / sections | `source` | `probed` |
+| --- | --- | --- | --- |
+| PON 1/1/7/14 (17 ONTs) | 135 / 673, 20 profiles, 6 VLANs | 90.7 s on the device (96 s task) | 67.4 s (73 s task) |
+| PON 1/1/1/1 (13 ONTs) | 102 / 507, 20 profiles, 4 VLANs | 78.2 s | - |
+| ONT 1/1/7/14/1 | 8 / 40, 6 profiles, 4 VLANs | 32.9 s | - |
+
+Most of a PON's time is fixed per refresh (the ONT slot and UNI family reads, about 10 s
+and 27 s on this MSAN; `probed` replaces the UNI one); each further ONT adds about 2-3 s.
+Before the interface-port family read was raised to 400 ids (`family_reads.py`), the same
+PON read the whole interface family (88 s) and every targeted read after it failed.
+
 ## Not in scope
 
 - `show interface stack`: for bare line and LAG addresses only the stack's typed lower
