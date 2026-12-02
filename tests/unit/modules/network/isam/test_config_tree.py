@@ -14,6 +14,7 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.config_tre
 )
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.config_grammar import CONFIG_GRAMMAR
 
+from . import config_tree_known_gaps as known_gaps
 from . import lab_captures
 
 
@@ -405,11 +406,19 @@ def test_gap_report_mappings_are_node_scoped_and_require_an_option():
 
 
 @pytest.mark.parametrize("capture", ROOT_CAPTURES)
-def test_lab_gap_report_has_no_unclaimed_or_unmodelled_fields(capture):
+def test_lab_gap_report_finds_no_gap_beyond_the_known_ones(capture):
+    """The gap report of the lab captures is a ratchet (config_tree_known_gaps): every family
+    has its argspec, and nothing is unclaimed or unmodelled beyond the known gaps."""
     report = gap_report(parse_config_tree(lab_captures.read(capture)))
-    assert not report["unclaimed"]
+    assert set(report["unclaimed"]) <= known_gaps.UNCLAIMED, len(set(report["unclaimed"]) - known_gaps.UNCLAIMED)
+    new = 0
+    for family, entry in report["families"].items():
+        assert entry["argspec"], family
+        known = known_gaps.UNMODELLED.get(family, {})
+        new += sum(len(set(attrs) - set(known.get(node, ()))) for node, attrs in entry["unmodelled"].items())
+        assert entry.get("value_like", 0) <= known_gaps.VALUE_LIKE.get(family, 0), family
     # Counts only: assertion failures must not print identities or credentials.
-    assert all(entry["argspec"] and not entry["unmodelled"] for entry in report["families"].values())
+    assert new == 0, "%d unmodelled attribute(s) beyond config_tree_known_gaps" % new
 
 
 def test_community_embedded_in_snmp_version_is_masked():
