@@ -56,11 +56,12 @@ A family without instance lists has `"sections": {}`: one device-wide settings b
 An instance requirement (`"need"` in a `"requires"` entry) states the concrete
 object an instance needs on the device, as `isam_change` derives it from the
 entry itself. Like every rule here it is data, never family knowledge in the
-consumer; the requirement is checked in check mode, offline and before a write,
-and an object the call brings in any of its steps counts as present (with
-`operations` the caller's step order is the device order: an object an earlier
-step removes and nothing recreates before the needing step is missing, while a
-wrong-order create is left to the device's own refusal):
+consumer; the requirement is checked in check mode, offline and before a write.
+Step order decides what the call itself provides: an object a step up to the
+needing one (or that step itself — a family orders its parts inside a step)
+brings counts as present, what an earlier step removes is missing for a later
+step, and what only a later step brings is missing unless the device has it
+already (with `operations` the caller's step order is the device order):
 
 | `"need"` key | Meaning |
 | --- | --- |

@@ -48,9 +48,12 @@ description:
     ONT, the VLAN a bridge port joins, the QoS profiles the entries name, the UNI's
     upstream bandwidth entry) is checked for every step at once before anything is
     computed, in check mode, offline and before a write. Required objects are read by
-    exact identity; an object the call brings in any of its steps counts as present, and
-    step order decides the rest — what an earlier step removes and nothing recreates
-    before the needing step is missing. The result is then failed with a C(missing) list
+    exact identity; step order decides what the call itself provides — an object a step
+    up to the needing one (or that step itself) brings counts as present, one an earlier
+    step removes and one a later step first brings (and the device lacks) is missing;
+    with C(operations) the caller's step order is the device order, while C(state) with
+    C(config) orders the parts so the creator comes first. The result is then failed
+    with a C(missing) list
     naming every missing object once (its existence
     read, the instances that need it and the rule's evidence), the needing steps failed,
     the other steps computed as usual in check mode and offline, and nothing sent at all

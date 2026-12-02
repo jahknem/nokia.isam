@@ -39,10 +39,11 @@ config class with that state, as if its module had been called with it. What thi
   created entry's parent object, the object another entry refers to, the entry that must
   carry a setting, the profiles the entries name) is checked before anything is computed,
   in every path, for every step at once: required objects are read by exact identity (the
-  read of ``reads`` carries the reason), an object the call brings in any step counts as
-  present (a caller who orders the parts the wrong way round gets the device's own
-  refusal), one an earlier step removes and nothing recreates before the needing step is
-  missing (with ``operations`` the caller's step order is the device order), an object
+  read of ``reads`` carries the reason), an object a step up to the needing one (or that
+  step itself) brings counts as present, one an earlier step removes and one a later step
+  first brings (and the device lacks) is missing - with ``operations`` the caller's step
+  order is the device order, while ``state``+``config`` orders the parts so the creator
+  comes first; an object
   nowhere confirmed absent is not missing, and what is missing is reported once per object (``missing``: what
   needs it and the rule's evidence) with the needing steps failed and nothing sent.
   Offline the given state is the device; what cannot be checked (a family the state does
@@ -556,20 +557,18 @@ def _call_events(steps):
 
 
 def _call_state(events, target, index):
-    """What the call itself says about the required object for the given step: "remove" (an
-    earlier step removes it and no step up to this one recreates it: the device would refuse
-    the instance), "create" (the call brings it somewhere: write_steps puts the creating step
-    before the needing one, and a caller who ordered the parts the wrong way round gets the
-    device's own refusal, pinned by a control), else None (the call says nothing: the device
-    decides)."""
+    """What the call itself says about the required object for the given step: "create" (a step
+    up to and including this one brings it and none removed it since: write_steps puts the
+    creating step first, and a family orders its parts inside one step), "remove" (an earlier
+    step removes it and no step up to this one recreates it: the device would refuse the
+    instance), "late" (the call brings it only in a later step: with ``operations`` the caller's
+    step order is the device order, so it is not there yet for this step - what the device has
+    still decides), else None (the call says nothing: the device decides)."""
     log = events.get(target[:2], {}).get(_identity_key(target[0], target[1], target[2]), ())
-    creates = [i for i, kind in log if kind == "create"]
-    removals = [i for i, kind in log if kind == "remove"]
-    if removals and max(removals) < index and not any(max(removals) < c <= index for c in creates):
-        return "remove"
-    if creates:
-        return "create"
-    return None
+    upto = [kind for i, kind in log if i <= index]
+    if upto:
+        return upto[-1]  # what the steps up to this one leave standing
+    return "late" if "create" in [kind for i, kind in log if i > index] else None
 
 
 def _derived_targets(need, item):
@@ -632,12 +631,13 @@ def _requirements_wants(catalog, steps, events):
         key = _identity_key(target[0], target[1], target[2])
         if key is None:
             return
+        state = _call_state(events, target, index)
         wants.append({"step": index, "resource": resource, "section": section, "id": need_id,
                       "target": target, "target_key": "%s.%s:%s" % (target[0], target[1], key),
                       "object_kind": need.get("ancestor"), "form": form, "need": need, "chain": chain,
                       "chain_created": chain_created,
-                      "created": _call_state(events, target, index) == "create",
-                      "removed": _call_state(events, target, index) == "remove",
+                      "created": state == "create", "removed": state == "remove",
+                      "create_later": state == "late",
                       "reason": "%s.%s requires %s: %s" % (resource, section, phrase, evidence)})
 
     for index, step in enumerate(steps):
@@ -660,9 +660,9 @@ def _requirements_wants(catalog, steps, events):
                 chain = _ancestor_chain(decoder, identity_value) if len(fields) == 1 else []
                 if rule.get("source_kind") and (not chain or chain[0][0] != rule["source_kind"]):
                     continue
-                # the chain the call brings comes with it, at any position (write_steps keeps
-                # the order; a wrong-order caller gets the device's own judgement); one an
-                # earlier step removes does not
+                # the chain a step up to this one brings comes with it (write_steps keeps the
+                # order, a family orders its parts inside a step); one a later step brings or
+                # an earlier step removes does not
                 chain_created = False
                 for kind, current in chain[1:]:
                     source = _source(kind, current)
@@ -837,11 +837,11 @@ def _requirements_preflight(module, steps, state_of=None):
     ``missing``: one entry per required object, however many steps and instances need it:
     {"resource", "section", "id"} (its authoritative existence read, as topology.absence names
     it), "needed_by" (the step index, the resource and the identity of the instance that needs
-    it) and "reason" (the rule and its evidence). An object the call brings in any step
-    counts as present (write_steps puts the creating step first; a caller who ordered the
-    parts the wrong way round gets the device's own refusal), one an earlier step removes
-    and nothing recreates before the needing step is missing (with ``operations`` the
-    caller's step order is the device order), one the device
+    it) and "reason" (the rule and its evidence). An object a step up to the needing one (or
+    that step itself) brings counts as present, one an earlier step removes and nothing
+    recreates before the needing step is missing, and one a later step first brings is
+    missing unless the device has it already (with ``operations`` the caller's step order
+    is the device order), one the device
     has and one nowhere confirmed absent is not missing; a rule whose gate is not confirmed open
     is not applied. Offline, a family the given state does not give says nothing: an ordinary
     requirement is not checked there (a ``warning`` names it, once per target section) and a
@@ -933,7 +933,7 @@ def _requirements_preflight(module, steps, state_of=None):
         if presence.absent(target_resource, target_section, target_id):
             if want["form"] == "attach-have" and want["need"].get("gate") and not _gate_open(presence, want, state_of):
                 continue
-            note(want)
+            note(want, "; the call creates it only in a later step" if want["create_later"] else None)
         elif want["form"] == "attach-have" and presence.present(target_resource, target_section, target_id) \
                 and not _carries(presence.item(target_resource, target_section, target_id) or {},
                                  want["need"].get("have") or {}):

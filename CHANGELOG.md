@@ -48,10 +48,12 @@
   entry carrying the upstream bandwidth the attach needs; live ISAM-LAB-01 2026-12-02,
   AWX jobs) is checked for every step at once before anything is computed,
   in check mode, offline and before a write. Required objects are read once per family and
-  section by exact identity (the read carries its reason in `reads`); an object the call
-  brings in any of its steps counts as present and step order decides the rest — what an
-  earlier step removes and nothing recreates before the needing step is missing, while a
-  create the caller placed after the needing step is left to the device's own refusal; an
+  section by exact identity (the read carries its reason in `reads`); step order decides
+  what the call itself provides — an object a step up to the needing one (or that step
+  itself) brings counts as present, one an earlier step removes is missing for the later
+  step, and one only a later step brings (and the device lacks) is missing too: with
+  `operations` the caller's step order is the device order, while `state`+`config` orders
+  the parts so the creator comes first; an
   entry the device already has is not
   re-attached, and a gated rule (the UNI bandwidth entry: only where the device has the
   ONT) is applied only with its gate confirmed open. The failed result lists `missing`:

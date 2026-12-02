@@ -257,13 +257,14 @@ the device for it, once per family and section, by exact identity (`read.read_on
 read is recorded in `reads` with its reason). Satisfaction rules, all of them tested
 against the device's own behaviour:
 
-* an object any step of the call creates counts as present, wherever that step sits in
-  the order — `write_steps` puts the creating step first, and a caller may name the parts
-  in any order (a control pins that a slot step run before its ONT step still reaches the
-  device and gets the device's own refusal); step order decides the removal side: what an
-  earlier step removes and no step between recreates is missing for a later step (with
-  `operations` the caller's order is the device order — a slot planned under an ONT the
-  same call deletes first would be refused by the device, so the check refuses it too);
+* step order decides what the call itself provides: an object a step up to the needing
+  one (or that step itself — a family orders its parts inside a step) counts as present;
+  `write_steps` puts the creating step first, so `state`+`config` calls need no thinking
+  about order. With `operations` the caller's order is the device order: what an earlier
+  step removed, and what only a later step brings while the device lacks it, is missing
+  for the needing step (the device would refuse the command — pinned through the family
+  module for the create case, by the check for both), so the check refuses instead of
+  sending;
 * an entry the device already has is not re-checked (the device took its attachments when
   they were made; re-attaching is what the rule is about, so only attachments the call
   introduces anew can be missing) — this keeps an idempotent check and a move silent;
