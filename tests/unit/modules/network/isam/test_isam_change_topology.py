@@ -14,13 +14,14 @@ Three parts:
   call. The contract, the same in check mode, offline and before a write:
   - every requirement of every step is checked, so one check shows everything that is
     missing at once (the list a caller can offer to add to the plan);
-  - the result is failed; ``missing`` lists every missing object once:
+  - the result is failed; ``missing`` lists every missing object once, however many
+    steps and instances need it (one VLAN missing for ten ONTs is one entry, needed ten times):
     {"resource", "section", "id"} (its authoritative existence read, as
     topology.absence._source names it), "needed_by": [{"step", "resource", "id"}] (the
     step index and the instance that needs it) and "reason" (the rule and its evidence);
-    msg names every missing object;
+    msg names every missing object once (with how many need it), never once per instance;
   - a step that needs a missing object has status "failed" and its own ``missing``
-    entries; in check mode and offline every other step is computed as usual (status ok,
+    entries, again each object once; in check mode and offline every other step is computed as usual (status ok,
     its commands), in a write nothing is sent at all.
   Positive counterparts pin that the check does not refuse what the device has or what
   the call creates first.
@@ -341,6 +342,31 @@ def test_check_mode_shows_everything_that_is_missing_at_once(monkeypatch):
         assert name in result["msg"]
     ntp = [step for step in result["steps"] if step["resource"] == "ntp_onts"]
     assert ntp and ntp[0]["status"] == "ok" and ntp[0]["commands"], result["steps"]
+    assert device.writes == []
+
+
+@NOT_YET
+def test_one_missing_object_needed_many_times_is_reported_once(monkeypatch):
+    # Ten bridge ports of ten ONTs on one VLAN the device lacks: one missing VLAN, needed
+    # ten times; the msg and the step name it once, not once per port.
+    unis = ["1/1/5/2/%d/1/1" % n for n in range(1, 11)]
+    lines = []   # ONTs, slots and UNI bandwidth present: only the VLAN is missing
+    for uni in unis:
+        ont = uni.rsplit("/", 2)[0]
+        lines += ["configure equipment ont interface %s sw-ver-pland auto admin-state up" % ont,
+                  "configure equipment ont slot %s/1 planned-card-type ethernet plndnumdataports 1 plndnumvoiceports 0" % ont,
+                  "configure qos interface %s upstream-queue 0 bandwidth-profile name:BW_Alpha" % uni]
+    config = {"bridges": {"port": [{"port": uni, "vlan_id": [{"id": "3999"}]} for uni in unis]}}
+    device = Device(lines + PROFILE_LINES)
+    result = run_change(monkeypatch, {"state": "merged", "config": config}, device)
+    assert result.get("failed"), result
+    vlans = [m for m in _missing(result) if m["resource"] == "vlans"]
+    assert len(vlans) == 1 and str(vlans[0]["id"]) == "3999", _missing(result)
+    assert sorted(need["id"] for need in vlans[0]["needed_by"]) == sorted(unis), vlans[0]["needed_by"]
+    assert result["msg"].count("3999") == 1, result["msg"]
+    bridges = [step for step in result["steps"] if step["resource"] == "bridges"]
+    assert len(bridges) == 1
+    assert len([m for m in bridges[0]["missing"] if m["resource"] == "vlans"]) == 1, bridges[0]["missing"]
     assert device.writes == []
 
 
