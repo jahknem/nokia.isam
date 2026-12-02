@@ -531,16 +531,17 @@
    "sha256": "e585e6983c8fe086cce6e1b7b216ffc92cafd87e690d01fd19f1abfc7dc3a64a"
   },
   "isam_refresh": {
-   "constraints": "9793fdb5efe56064a3468b277143d9b6b9dae58b3ed51c4e61870db31499a9d6",
+   "constraints": "7b1a5edb4c73c1bfee5fc65f6d9b34b1cde79c489da1c32b61fbd21593cb8495",
    "options": {
     "allow_broad_read": "cf06f58d3331bc04a13e32e5552f68731d69fafe14979041cf532675766064ba",
     "enumeration": "844fd5cbdaaf734fe4b114afc209417f54a2559c2f5bd198cb1adb2726726a86",
-    "identity": "67b2393e5d1040555fa96db6aee4efc57286e983f5cb5a8863bfbbba40c08f9e",
-    "kind": "adbfb4e34f4af43ff72edc27f404f447fe94d0c7e377956f3d99d21da93fab8a",
+    "identity": "e41032ef34804b217700822c86a8e69070e12b45d4a040540e2890c96ea1a1a5",
+    "kind": "b17f92d5cbab231fb505a34bdbcb57df5d0e7d6bc2b1e72ff4e54f950c260f6e",
     "return_data": "cf06f58d3331bc04a13e32e5552f68731d69fafe14979041cf532675766064ba",
+    "roots": "fb58c813d5b0f42cc5af405b6f33046359d53b53443edb65850c44f0c1f007f5",
     "sections": "82a194722fdce5fa03f83ce5c83399f6b49fc7e972ce1e50219a1ec9b409f71a"
    },
-   "sha256": "c8731d04e9a7077395b2121fafe72641e59d979edb9cafb55fa6968baacf7114"
+   "sha256": "594fdba8dcca79d99b14e9bd5e6495627bc7a4677ff468b2b31c1fa11c74416e"
   },
   "isam_security_ext_authenticator": {
    "constraints": "9793fdb5efe56064a3468b277143d9b6b9dae58b3ed51c4e61870db31499a9d6",

@@ -86,6 +86,30 @@
   `{"port": [...]}`, not a bare list) — for the `references` options and the `need`
   rules alike.
 
+### `isam_refresh`: several roots in one task
+
+- New option `roots`: a list of `{kind, identity}` objects (the same kind choices as
+  `kind`) refreshes several objects — several PONs, several ONTs — in one task, in the
+  given order, on one connection. `roots` and `kind`/`identity` are mutually exclusive
+  (exactly one form; `kind` and `identity` stay required together); every root is
+  checked before any command (its identity decodes, no root twice, at least one root).
+  With `roots` the result is `refreshes`: one outcome per root, each exactly what a
+  call with that root alone returns (its own `root` and `stats` included); the
+  single-root result `refresh` is unchanged. The API baseline records the new option
+  and the now-conditional `kind`/`identity`.
+- All roots share the run's reply cache, the discovery source cache and the family-read
+  cache, so a command several roots need — the device-wide ONT slot and UNI family
+  reads above all (~10 s and ~27 s on a 1280-ONT MSAN) — goes to the device once; a
+  command that failed is not retried root after root. The freshness window is the
+  whole task: a reply read for an earlier root serves the later roots. Per-root stats
+  stay per-root (a root served from the cache reports the sources it read or reused);
+  the new top-level `stats` counts the whole task (`seconds`, and `commands_sent` with
+  every shared command counted once).
+- The discovery records embedded in the outcome no longer carry their wall-clock
+  `collected_at`: two runs of one root read at different times, and the run is the
+  freshness window (its length is in `stats.seconds`); the times of a run now live
+  only in its statistics.
+
 ### Reads: a failed read says why
 
 - `isam_read`/`read.read_one` ended a failed read with `error: read_failed` and nothing

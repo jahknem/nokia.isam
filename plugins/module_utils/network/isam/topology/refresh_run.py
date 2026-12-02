@@ -12,6 +12,11 @@ read contract. Only read commands are sent.
 
 The freshness window of the evaluation is the run itself: discovery collected during
 the run is fresh for as long as the run took, and nothing from before the run counts.
+
+Several roots in one task (run_roots): the roots run back to back on one connection,
+sharing the reply cache, so a command several roots need goes to the device once. A
+cached reply costs no command; the discovery records are still produced per root and
+round, so each root keeps its own freshness window and its own statistics.
 """
 
 from __future__ import absolute_import, division, print_function
@@ -81,16 +86,39 @@ class RunReads(object):
     def __init__(self, connection):
         self._connection = connection
         self._replies = {}
+        self.sent = 0  # commands that actually went to the device (a cached reply costs none)
 
     def get(self, command, *args, **kwargs):
         if args or kwargs or not isinstance(command, str) or not command.startswith(("info ", "show ")):
+            self.sent += 1
             return self._connection.get(command, *args, **kwargs)
         if command not in self._replies:
+            self.sent += 1
             self._replies[command] = self._connection.get(command)
         return self._replies[command]
 
     def __getattr__(self, name):
         return getattr(self._connection, name)
+
+
+class _Sources(dict):
+    """The discovery source cache of one task, shared by all its roots: a command - or a
+    command that failed - is read once for the whole task, never retried root after root
+    (RunReads only caches successful replies). ``used`` names the commands the root being
+    run read or took from the cache, so a root served from the cache still reports the
+    sources it needed (``stats.source_reads``)."""
+
+    def __init__(self):
+        super(_Sources, self).__init__()
+        self.used = set()
+
+    def __getitem__(self, key):
+        self.used.add(key)
+        return dict.__getitem__(self, key)
+
+    def __setitem__(self, key, value):
+        self.used.add(key)
+        dict.__setitem__(self, key, value)
 
 
 def _utc(seconds):
@@ -180,28 +208,60 @@ def run(module, root, sections=None, allow_broad_read=False, data=False, enumera
     ``enumeration``: 'source' (default, every relation from its declared source), 'probed'
     or 'auto' (docs/probed-enumeration.md).
     """
+    outcomes, _stats = run_roots(module, [root], sections=sections, allow_broad_read=allow_broad_read,
+                                 data=data, enumeration=enumeration)
+    return outcomes[0]
+
+
+def run_roots(module, roots, sections=None, allow_broad_read=False, data=False, enumeration="source"):
+    """The refresh outcome of every root, in the given order, on one connection.
+
+    Every root is checked before any command (a decodable identity, no root twice, at
+    least one root; ValueError/UnknownIdentity otherwise). The roots share the run's
+    reply cache (RunReads), the discovery ``sources`` cache and the family-read cache,
+    so a command several roots need - or one that failed - goes to the device once for
+    the whole task. Each outcome is exactly what ``run()`` returns for that root alone,
+    its own ``stats`` counting what that root used (a root served from the cache
+    reports the reads it took). The freshness window is the whole task: a reply read
+    for an earlier root stays as fresh as the task. Returns ``(outcomes, task_stats)``:
+    the outcomes and the statistics of the whole task (total ``seconds`` and the
+    ``commands_sent`` to the device, which count each shared command once).
+    """
     if enumeration not in ENUMERATIONS:
         raise ValueError("enumeration must be one of %s" % ", ".join(ENUMERATIONS))
     refresh.wanted_sections(sections)  # unknown names fail before any read
-    _validate_parent(*root)  # so does an invalid root (UnknownIdentity)
+    pairs = [tuple(root) for root in roots or ()]
+    if not pairs:
+        raise ValueError("at least one root is required")
+    if len(set(pairs)) != len(pairs):
+        raise ValueError("a root must not be given twice")
+    for pair in pairs:
+        _validate_parent(*pair)  # so does an invalid root (UnknownIdentity)
     started = time.time()
     # The reads (isam_read's path, which takes module._connection) and the discovery sources
-    # share one connection and its replies (RunReads).
+    # share one connection and its replies (RunReads) - for every root of this task.
     own = getattr(module, "_connection", None) or get_resource_connection(module)
     shared = RunReads(own)
     module._connection = shared
+    sources, family_sources = _Sources(), {}
     try:
-        return _run(module, root, sections, data, enumeration, started, shared, allow_broad_read)
+        outcomes = [_run(module, pair, sections, data, enumeration, shared, allow_broad_read,
+                         started, sources, family_sources) for pair in pairs]
+        finished = time.time()
     finally:
         module._connection = own
+    return outcomes, {"seconds": round(finished - started, 1), "commands_sent": shared.sent}
 
 
-def _run(module, root, sections, data, enumeration, started, shared, allow_broad_read):
+def _run(module, root, sections, data, enumeration, shared, allow_broad_read, task_started, sources,
+         family_sources):
+    started = time.time()
+    sources.used = set()  # per root: the sources this root reads or takes from the shared cache
+
     def connection():
         return shared
 
     repeated = repeated_scoped(sections)
-    sources = {}
     context_results, _status = read_all(module, refresh.context_reads(root))
     context = refresh.context_from(context_results)
 
@@ -235,7 +295,7 @@ def _run(module, root, sections, data, enumeration, started, shared, allow_broad
 
     objects = refresh.known_objects(root, discovery)
     reads, _needs = refresh.configuration_reads(objects, context, sections)
-    results, read_stats = configuration_results(module, connection, {}, reads)
+    results, read_stats = configuration_results(module, connection, family_sources, reads)
     results = context_results + results
     reference_rounds = 0
     while True:
@@ -250,9 +310,13 @@ def _run(module, root, sections, data, enumeration, started, shared, allow_broad
 
     finished = time.time()
     outcome = refresh.evaluate(root, discovery, results, now=_utc(finished),
-                               max_age_seconds=int(finished - started) + 5,
-                               collected_since=_utc(started - 1), context=context, sections=sections)
-    outcome["discovery"] = discovery
+                               max_age_seconds=int(finished - task_started) + 5,
+                               collected_since=_utc(task_started - 1), context=context, sections=sections)
+    # The record's read time belongs to the run, not to the outcome: it is wall-clock and
+    # differs between any two runs of one root (the run's length is in stats.seconds; the
+    # freshness decision itself was made above, inside the run).
+    outcome["discovery"] = [dict((key, value) for key, value in item.items() if key != "collected_at")
+                            for item in discovery]
     drift = [dict(parent=item["parent"], child_kind=item["child_kind"], **item["rule_drift"])
              for item in discovery if item.get("rule_drift")]
     if drift:
@@ -261,7 +325,7 @@ def _run(module, root, sections, data, enumeration, started, shared, allow_broad
         "seconds": round(finished - started, 1),
         "discovery_rounds": rounds,
         "discovery_requests": len(discovery),
-        "source_reads": len(sources),
+        "source_reads": len(sources.used),
         "configuration_reads": len(reads),
         "family_reads": read_stats["family_reads"],
         "targeted_reads": read_stats["targeted_reads"],
