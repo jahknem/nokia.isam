@@ -26,24 +26,25 @@ description:
   - Several operations run in one call with O(operations), in the order given (for example
     the removal of named fields, then the new values). Use either O(operations) or
     O(state) with O(config).
-  - Every instance any step names is read once per family before anything is computed
-    (families compared against the whole family, such as C(qos_profiles), whole). In check
-    mode every step is computed against that read; nothing is written, so the commands are
-    those of the family modules called one by one.
-  - A write computes the same first. With O(expected_commands) nothing is sent unless that
-    gives exactly the expected lines. Then every step runs through its family's own write
-    path, against the device as it is after the previous steps (the device creates some
-    objects itself; an ONT brings its ANI and NTP entries), with the family's write
-    verification. A step sends only commands within the expected (or else the computed)
-    lines of that step; a line within them is identical, or names the same CLI node with a
-    subset of its clauses. Anything beyond stops the call before that step sends anything.
-    After a failed step the later steps are not run.
+  - In check mode every instance any step names is read once per family (families compared
+    against the whole family, such as C(qos_profiles), whole), then every step is computed
+    against that read. Nothing is written, so the commands are those of the family modules
+    called one by one.
+  - With O(running_config) the same computation runs against the given state instead of a
+    read, without any device access, and nothing is sent. Computed locally with the same
+    collection version, it gives what check mode gives on a device holding that state.
+  - A write runs every step through its family's own write path, as the family module does,
+    against the device as it is after the previous steps (the device creates some objects
+    itself; an ONT brings its ANI and NTP entries), sending what is needed to reach the
+    requested state, with the family's write verification. After a failed step the later
+    steps are not run.
   - Supported families are C(ani_onts), C(bridges), C(equipment_onts), C(ethernet_onts),
     C(interfaces), C(isam_arp_relay), C(isam_dhcp_relay), C(isam_equipment), C(ntp_onts),
     C(pon_interfaces), C(qos_interfaces) and C(qos_profiles).
   - Not offered are C(overridden) (it creates and removes within one family, which needs
-    both orders in one operation), C(rendered) and the offline C(running_config) (use the
-    family modules), and C(gathered)/C(parsed) (use M(nokia.isam.isam_read)).
+    both orders in one operation), C(rendered) (use O(running_config) with the state the
+    target has, for example C([]) for none), and C(gathered)/C(parsed) (use
+    M(nokia.isam.isam_read)).
 version_added: "1.4.0"
 author: Jan Kühnemund (@jahknem)
 options:
@@ -74,14 +75,14 @@ options:
         description: Per family, that family's C(config).
         type: dict
         required: true
-  expected_commands:
+  running_config:
     description:
-      - For a write, the command lines of every step, in step order, as a check of the same
-        change returned them (RV(steps[].commands)) and as someone approved them.
-      - Nothing is sent unless the computation right before the write gives exactly these
-        lines; a step then sends only lines within its expected lines.
-    type: list
-    elements: list
+      - Compute offline against this state instead of reading the device; nothing is read
+        or sent.
+      - Per family, its current configuration as C(gathered) of its module returns it (a
+        list or a mapping; C([]) or C({}) for none). Every family any operation names must
+        be given.
+    type: dict
 notes:
   - Supports check mode.
   - The configuration is customer data; consider C(no_log) on the task. Values the family
@@ -110,15 +111,23 @@ EXAMPLES = """
   check_mode: true
   register: checked
 
-- name: Write exactly what was checked
+- name: The same offline, against a stored state (no device access)
   nokia.isam.isam_change:
     operations: "{{ same_operations }}"
-    expected_commands: "{{ checked.steps | map(attribute='commands') | list }}"
+    running_config:
+      equipment_onts: "{{ stored.equipment_onts }}"
+      interfaces: "{{ stored.interfaces }}"
+
+- name: Write it
+  nokia.isam.isam_change:
+    operations: "{{ same_operations }}"
 """
 
 RETURN = """
 changed:
-  description: In check mode whether any step has commands; otherwise whether anything was sent.
+  description: >-
+    In check mode whether any step has commands; offline (O(running_config)) false; a write,
+    whether anything was sent.
   returned: always
   type: bool
 steps:
@@ -143,14 +152,13 @@ steps:
       description: C(ok), C(failed) or C(not_run).
       type: str
     commands:
-      description: Check mode, the commands the step would send; a write, the commands it sent.
+      description: >-
+        Check mode and offline, the commands the step would send; a write, the commands it
+        sent.
       type: list
     verification:
       description: After a write, the family's write verification (C(verified), C(remaining_commands)).
       type: dict
-    outside_approval:
-      description: For a step stopped by the approval rule, the lines it would have sent beyond it.
-      type: list
     accepted:
       description: For a failed write, the commands the device accepted before the failure.
       type: list
@@ -163,12 +171,10 @@ steps:
     warnings:
       description: The family's warnings.
       type: list
-differs:
-  description: For a write refused by O(expected_commands), the indexes of the steps that differ.
-  returned: when refused
-  type: list
 reads:
-  description: What was read before computing, per family (C(instances) by section, or C(all)).
+  description: >-
+    Check mode, what was read before computing, per family (C(instances) by section, or
+    C(all)); empty offline and for a write (every step reads for itself).
   returned: always
   type: list
 """
@@ -191,15 +197,16 @@ def main():
                 state=dict(type="str", choices=STATES, required=True),
                 config=dict(type="dict", required=True),
             )),
-            expected_commands=dict(type="list", elements="list"),
+            running_config=dict(type="dict"),
         ),
         mutually_exclusive=[["operations", "config"], ["operations", "state"]],
         required_one_of=[["operations", "config"]],
         supports_check_mode=True,
     )
     try:
-        # One connection for every step; each step sees it through its own params.
-        module._connection = get_resource_connection(module)
+        if module.params.get("running_config") is None:
+            # One connection for every step; each step sees it through its own params.
+            module._connection = get_resource_connection(module)
         result = run(module)
     except ChangeError as exc:
         module.fail_json(msg=str(exc), changed=False)

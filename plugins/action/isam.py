@@ -44,7 +44,10 @@ class ActionModule(ActionNetworkModule):
         module_name = self._task.action.split(".")[-1]
         self._config_module = True if module_name in ["isam_config", "config"] else False
 
-        if self._task.args.get("state") in self.OFFLINE_ACTION_STATES and self._task.args.get("running_config"):
+        if self._task.args.get("running_config") and (
+                self._task.args.get("state") in self.OFFLINE_ACTION_STATES or module_name == "isam_change"):
+            # isam_change with running_config is offline in every operation (all its states
+            # are action states; with operations there is no top-level state).
             return self._run_offline(task_vars)
 
         persistent_connection = self._play_context.connection.split(".")[-1]

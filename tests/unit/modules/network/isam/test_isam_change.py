@@ -167,7 +167,8 @@ def test_one_operation_with_state_and_config(monkeypatch):
     ({"config": {"vlans": [{"id": "10"}]}}, "unsupported families vlans"),
     ({"config": {"ani_onts": []}}, "empty config for ani_onts"),
     ({"config": {"ani_onts": [{"ont_idx": SRC, "no_such_field": 1}]}}, "ani_onts:"),
-    ({"config": {"ani_onts": [{"ont_idx": SRC}]}, "expected_commands": [["x"], ["y"]]}, "names 2 steps, this change has 1"),
+    ({"config": {"ani_onts": [{"ont_idx": SRC}]}, "running_config": {"ntp_onts": []}}, "running_config does not name ani_onts"),
+    ({"config": {"ani_onts": [{"ont_idx": SRC}]}, "running_config": {"ani_onts": "configure ani ont"}}, "a list or a mapping"),
 ])
 def test_a_request_is_refused_before_anything_is_read(monkeypatch, args, message):
     device = Device(ont_lines(SRC))
@@ -203,41 +204,28 @@ def create_target(monkeypatch):
 def test_a_write_sends_the_steps_against_the_device_as_it_is_after_the_previous_ones(monkeypatch):
     ops = create_target(monkeypatch)
     checked = run_change(monkeypatch, {"operations": ops}, Device([]))
-    approved = [step["commands"] for step in checked["steps"]]
     # Creating the ONT makes the device create its ANI entry with the same value itself.
     ani = "configure ani ont tca-thresh %s lower-optical-th -28" % DST
+    assert any(line.startswith("configure ani ont tca-thresh %s " % DST) for step in checked["steps"] for line in step["commands"])
     device = Device([], effects={"configure equipment ont interface %s" % DST: [ani]})
-    result = run_change(monkeypatch, {"operations": ops, "expected_commands": approved}, device, check_mode=False)
+    result = run_change(monkeypatch, {"operations": ops}, device, check_mode=False)
     assert not result.get("failed"), result
     assert result["changed"] is True
     by_resource = dict((step["resource"], step) for step in result["steps"])
-    assert any(ani in line for line in approved[[s["resource"] for s in checked["steps"]].index("ani_onts")])
     assert by_resource["ani_onts"]["commands"] == []          # the device already had it
     assert not [line for line in device.writes if line.startswith("configure ani ")]
-    # Every sent line was approved for its step.
-    for step, lines in zip(result["steps"], approved):
-        assert all(change.within(line, lines) for line in step["commands"]), (step, lines)
     assert all(step["status"] == "ok" for step in result["steps"])
-
-
-def test_a_device_changed_since_the_approval_gets_nothing(monkeypatch):
-    ops = create_target(monkeypatch)
-    checked = run_change(monkeypatch, {"operations": ops}, Device([]))
-    approved = [step["commands"] for step in checked["steps"]]
-    # Meanwhile someone configured the target UNI's Ethernet port differently.
-    device = Device(["configure ethernet ont %s/1/1 auto-detect 1000baset-fd admin-state up" % DST])
-    result = run_change(monkeypatch, {"operations": ops, "expected_commands": approved}, device, check_mode=False)
-    assert result.get("failed") and "nothing was sent" in result["msg"], result
-    assert result["differs"] and device.writes == []
-    assert {step["status"] for step in result["steps"]} == {"not_run"}
+    # Each step verified its write against the device read back.
+    assert all(step["verification"]["verified"] for step in result["steps"] if step["commands"]), result["steps"]
+    # The device now holds the target: a check finds nothing left to do.
+    again = run_change(monkeypatch, {"operations": ops}, device)
+    assert [step["commands"] for step in again["steps"]] == [[] for _ in again["steps"]], again["steps"]
 
 
 def test_a_failed_step_stops_the_later_ones(monkeypatch):
     ops = create_target(monkeypatch)
-    checked = run_change(monkeypatch, {"operations": ops}, Device([]))
-    approved = [step["commands"] for step in checked["steps"]]
     device = Device([], refuse="configure ethernet ont")
-    result = run_change(monkeypatch, {"operations": ops, "expected_commands": approved}, device, check_mode=False)
+    result = run_change(monkeypatch, {"operations": ops}, device, check_mode=False)
     assert result.get("failed"), result
     statuses = [step["status"] for step in result["steps"]]
     failed = statuses.index("failed")
@@ -245,63 +233,58 @@ def test_a_failed_step_stops_the_later_ones(monkeypatch):
     assert set(statuses[:failed]) == {"ok"} and set(statuses[failed + 1:]) == {"not_run"}
     assert result["changed"] is True
     assert result["steps"][failed]["failed_command"].startswith("configure ethernet ont")
+    assert not [line for line in device.writes if line.startswith(("configure interface port uni", "configure bridge"))]
 
 
-def test_a_step_that_would_send_more_than_approved_sends_nothing(monkeypatch):
-    uni = DST + "/1/1"
-    ops = [{"state": "merged", "config": {"equipment_onts": {"interfaces": [{"ont_idx": DST, "sw_ver_pland": "auto"}],
-                                                              "slots": [{"ont_slot_idx": DST + "/1", "planned_card_type": "ethernet",
-                                                                         "plndnumdataports": 1, "plndnumvoiceports": 0}]}}},
-           {"state": "replaced", "config": {"ethernet_onts": [{"uni_idx": uni, "auto_detect": "auto"}]}}]
-    checked = run_change(monkeypatch, {"operations": ops}, Device([]))
-    assert not checked.get("failed"), checked
-    approved = [step["commands"] for step in checked["steps"]]
-    assert approved[-1] == ["configure ethernet ont %s auto-detect auto" % uni]
-    # Creating the slot makes the device give the UNI a customer info of its own; replaced
-    # would now also remove it, which nobody approved.
-    device = Device([], effects={"configure equipment ont slot %s/1" % DST: ['configure ethernet ont %s cust-info "AUTO"' % uni]})
-    result = run_change(monkeypatch, {"operations": ops, "expected_commands": approved}, device, check_mode=False)
-    assert result.get("failed") and "outside the approved" in result["msg"], result
-    last = result["steps"][-1]
-    assert last["status"] == "failed" and last["commands"] == []
-    assert any("no cust-info" in line for line in last["outside_approval"]), last
-    assert not [line for line in device.writes if line.startswith("configure ethernet ont")]
-    # The ONT with its slot (one step: consecutive parts of one family) was written.
-    assert [step["status"] for step in result["steps"][:-1]] == ["ok"]
+# --- offline --------------------------------------------------------------------------------
+
+class NoDevice(object):
+    """Any device access fails the test."""
+
+    def get(self, *args, **kwargs):
+        raise AssertionError("offline read the device")
+
+    def get_config(self, *args, **kwargs):
+        raise AssertionError("offline read the device")
+
+    def edit_config(self, *args, **kwargs):
+        raise AssertionError("offline wrote to the device")
 
 
-def test_a_step_with_nothing_approved_is_neither_read_again_nor_run(monkeypatch):
-    ops = create_target(monkeypatch)
-    ntp = "configure ntp ont %s client-state on" % DST
-    checked = run_change(monkeypatch, {"operations": ops}, Device([ntp]))   # the target's NTP is already there
-    approved = [step["commands"] for step in checked["steps"]]
-    index = [step["resource"] for step in checked["steps"]].index("ntp_onts")
-    assert approved[index] == []
-    device = Device([ntp])
-    result = run_change(monkeypatch, {"operations": ops, "expected_commands": approved}, device, check_mode=False)
+def stored(monkeypatch):
+    """What a caller has stored for SRC and DST: the source as gathered, nothing at the target."""
+    source = source_config(monkeypatch)
+    return dict((resource, source[resource]) for resource in identities(SRC))
+
+
+def test_offline_equals_check_mode_on_a_device_holding_that_state(monkeypatch):
+    ops = move(monkeypatch)
+    on_device = run_change(monkeypatch, {"operations": ops}, Device(ont_lines(SRC)))
+    offline = run_change(monkeypatch, {"operations": ops, "running_config": stored(monkeypatch)}, NoDevice())
+    assert not offline.get("failed"), offline
+    assert [(s["resource"], s["commands"]) for s in offline["steps"]] == [(s["resource"], s["commands"]) for s in on_device["steps"]]
+    assert offline["changed"] is False and offline["reads"] == []
+    # Even when not in check mode: offline never writes.
+    again = run_change(monkeypatch, {"operations": ops, "running_config": stored(monkeypatch)}, NoDevice(), check_mode=False)
+    assert [s["commands"] for s in again["steps"]] == [s["commands"] for s in offline["steps"]]
+
+
+def test_offline_masks_no_log_values_of_the_given_state(monkeypatch):
+    secret = "St0redKey7"
+    running = {"ntp_onts": [{"ont_id": DST, "key": secret, "key_identifier": 2}]}
+    result = run_change(monkeypatch, {"state": "deleted", "config": {"ntp_onts": [{"ont_id": DST}]}, "running_config": running},
+                        NoDevice())
     assert not result.get("failed"), result
-    assert result["steps"][index]["status"] == "ok" and result["steps"][index]["commands"] == []
-    # Read once before computing, not again for the step.
-    assert len([command for command in device.commands if "ntp ont" in command]) == 1, device.commands
+    assert secret not in json.dumps(result)
 
 
-# --- within -------------------------------------------------------------------------------
+def test_the_action_plugin_runs_isam_change_offline_without_the_connection(monkeypatch):
+    from ansible_collections.nokia.isam.plugins.modules import isam_change
+    from .test_offline_action_equivalence import _offline_action
 
-@pytest.mark.parametrize("line, allowed, expected", [
-    ('configure ethernet ont 1/1/5/2/3/1/1 cust-info "C-1"', ['configure ethernet ont 1/1/5/2/3/1/1 cust-info "C-1" auto-detect auto'], True),
-    ("configure ethernet ont 1/1/5/2/3/1/1 no cust-info", ["configure ethernet ont 1/1/5/2/3/1/1 no cust-info no admin-state"], True),
-    ("configure interface port uni:1/1/5/2/3/1/1 user C-1", ["configure interface port uni:1/1/5/2/3/1/1 admin-up user C-1"], True),
-    # Another value, another instance, another clause: not within.
-    ('configure ethernet ont 1/1/5/2/3/1/1 cust-info "C-2"', ['configure ethernet ont 1/1/5/2/3/1/1 cust-info "C-1" auto-detect auto'], False),
-    ('configure ethernet ont 1/1/5/2/4/1/1 cust-info "C-1"', ['configure ethernet ont 1/1/5/2/3/1/1 cust-info "C-1"'], False),
-    ("configure ethernet ont 1/1/5/2/3/1/1 lpt-mode disabled", ['configure ethernet ont 1/1/5/2/3/1/1 cust-info "C-1"'], False),
-    ("configure ethernet ont 1/1/5/2/3/1/1 no cust-info", ['configure ethernet ont 1/1/5/2/3/1/1 cust-info "C-1"'], False),
-    # Lines the grammar cannot split (sub-nodes, removals of a node) must be identical.
-    ("configure qos interface 1/1/5/2/3/1/1 queue 0 priority 6", ["configure qos interface 1/1/5/2/3/1/1 queue 0 priority 6 weight 34"], False),
-    ("configure qos interface 1/1/5/2/3/1/1 queue 0 priority 6", ["configure qos interface 1/1/5/2/3/1/1 queue 0 priority 6"], True),
-    ("configure equipment ont no interface 1/1/5/1/3", ["configure equipment ont no interface 1/1/5/1/3"], True),
-    ("configure equipment ont no interface 1/1/5/1/4", ["configure equipment ont no interface 1/1/5/1/3"], False),
-    ("configure ethernet ont 1/1/5/2/3/1/1 cust-info", ["configure ethernet ont 1/1/5/2/3/1/1 cust-info x"], False),
-])
-def test_within(line, allowed, expected):
-    assert change.within(line, allowed) is expected
+    args = {"operations": [{"state": "deleted", "config": {"ani_onts": [{"ont_idx": SRC}]}}],
+            "running_config": {"ani_onts": [{"ont_idx": SRC, "lower_optical_th": -28}]}}
+    action = _offline_action(monkeypatch, isam_change, args, check_mode=False)
+    result = action.run(task_vars={})
+    assert not result.get("failed"), result
+    assert result["steps"][0]["commands"] and result["changed"] is False

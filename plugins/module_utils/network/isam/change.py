@@ -11,25 +11,25 @@ config class with that state, as if its module had been called with it. What thi
 * the order across families: ``topology.write_order.write_steps`` splits an operation
   into steps (a family with parts on several levels is one step per level), creation in
   write order, removal in its reverse; operations run in the order given;
-* one read: before anything is computed, every instance any step names is read once per
-  family (the targeted reads ``gathered`` uses; families outside TARGETED_WRITES, which
-  their modules compare against the whole family, whole);
-* check mode: every step is computed against that one read, offline (``running_config``,
-  the path ``test_offline_action_equivalence.py`` pins to equal a device read). Nothing is
-  written, so every step sees the same device state; the commands are those of the
-  family modules called one by one;
-* a write: the same computation first (the re-check). With ``expected_commands`` (per
-  step, the command lines a caller approved) nothing is sent unless the re-check gives
-  exactly those. Then step by step, each through its family's own execution path (fresh
-  read of its instances, its own ``run_commands``, its write verification): the device
-  creates objects itself (an ONT brings its ANI TCA entry, NTP ONT, queues), so a later
-  step generally has less to send than the re-check showed. A step sends only commands
-  within the approved ones of that step (``within``); anything beyond stops the write
-  before that step sends anything. On a failure the later steps are not run.
+* check mode reads once: every instance any step names is read once per family (the
+  targeted reads ``gathered`` uses; families outside TARGETED_WRITES, which their modules
+  compare against the whole family, whole), then every step is computed against that read
+  offline (``running_config``, the path ``test_offline_action_equivalence.py`` pins to
+  equal a device read). Nothing is written, so every step sees the same device state; the
+  commands are those of the family modules called one by one;
+* offline (``running_config``, per family the current configuration as ``gathered``
+  returns it): the same computation against the given state, without a device. A caller
+  computing locally with the same collection version gets exactly what the check computes
+  from the device holding that state;
+* a write runs every step through its family's own write path, as the family module
+  does: it reads the step's instances as they are after the previous steps (the device
+  creates objects itself; an ONT brings its ANI TCA entry, NTP ONT, queues), sends what
+  is needed to reach the requested state, reads back and verifies. After a failed step
+  the later steps are not run.
 
-No ``rendered``, ``overridden``, ``gathered`` or ``parsed`` here: the family modules
-render offline and isam_read reads several families; ``overridden`` creates and removes
-in one family at once, which needs both orders in one operation.
+No ``rendered``, ``overridden``, ``gathered`` or ``parsed`` here: isam_read reads several
+families; ``overridden`` creates and removes in one family at once, which needs both
+orders in one operation.
 """
 
 from __future__ import absolute_import, division, print_function
@@ -37,14 +37,12 @@ from __future__ import absolute_import, division, print_function
 __metaclass__ = type
 
 import json
-import shlex
 import time
 from copy import deepcopy
 
 from ansible.module_utils.common.arg_spec import ArgumentSpecValidator
 
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam import read as read_utils
-from ansible_collections.nokia.isam.plugins.module_utils.network.isam.config_grammar import CONFIG_GRAMMAR
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.targeted import (
     TARGETED_GATHER,
     TARGETED_WRITES,
@@ -118,14 +116,6 @@ class StepFailed(Exception):
     def __init__(self, fields):
         super(StepFailed, self).__init__(str(fields.get("msg") or "step failed"))
         self.fields = fields
-
-
-class OutsideApproval(Exception):
-    """A step would send commands that are not within the approved ones."""
-
-    def __init__(self, commands):
-        super(OutsideApproval, self).__init__("%d command(s) outside the approved ones" % len(commands))
-        self.commands = commands
 
 
 class _StepModule(object):
@@ -312,118 +302,18 @@ def compute(module, step, have):
             "warnings": list(result.get("warnings") or []) + proxy.step_warnings}
 
 
-def write(module, step, allowed):
-    """One step written through its family's own execution path, sending only commands
-    within ``allowed``. Returns the step result; raises StepFailed or OutsideApproval."""
+def write(module, step):
+    """One step through its family's own write path, exactly as its module runs it: read
+    the step's instances, send what is needed, read back and verify. Raises StepFailed."""
     resource = step["resource"]
     params, _values = _validated(resource, {"config": step["config"], "state": step["state"]})
     proxy = _StepModule(module, params, FAMILIES[resource][1].argument_spec, check_mode=False)
-    family = FAMILIES[resource][0](proxy)  # reads the step's instances as they are now
-    inner = family.run_commands
-
-    def guarded():
-        compact = getattr(family, "_compact", None)
-        if compact:
-            compact()  # the lines exactly as they would be sent
-        outside = [command for command in family.commands if not within(command, allowed)]
-        if outside:
-            raise OutsideApproval(outside)
-        inner()
-
-    family.run_commands = guarded
-    result = family.execute_module()
+    result = FAMILIES[resource][0](proxy).execute_module()
     out = {"commands": list(result.get("commands") or []), "changed": bool(result.get("changed")),
            "warnings": list(result.get("warnings") or []) + proxy.step_warnings}
     if "verification" in result:
         out["verification"] = result["verification"]
     return out
-
-
-# --- within: is a command line covered by the approved lines? -----------------------------
-
-def _tokens(line):
-    try:
-        return shlex.split(line, posix=False)
-    except ValueError:
-        return None
-
-
-def _node(tokens):
-    """(path tokens, clause tokens) of 'configure <node> <clauses>' by the CLI grammar, or None.
-
-    The grammar node whose path matches the longest prefix; ('kw', x) must be the token,
-    ('id',) and ('val',) take one token each.
-    """
-    if not tokens or tokens[0] != "configure":
-        return None
-    best = None
-    for node in CONFIG_GRAMMAR.values():
-        path = node["path"]
-        if len(path) + 1 > len(tokens):
-            continue
-        ok = True
-        for part, token in zip(path, tokens[1:]):
-            if part[0] == "kw" and part[1] != token:
-                ok = False
-                break
-        if ok and (best is None or len(path) > len(best[0]["path"])):
-            best = (node, len(path) + 1)
-    if best is None:
-        return None
-    return best[0], tokens[:best[1]], tokens[best[1]:]
-
-
-def _clauses(node, tokens):
-    """The clauses of a node line as a list of (negated, keyword, value), or None when a
-    token is not an attribute of the node (a sub-node such as 'queue 0', or unknown)."""
-    attrs = node["attrs"]
-    clauses = []
-    index = 0
-    while index < len(tokens):
-        negated = tokens[index] == "no"
-        if negated:
-            index += 1
-        if index >= len(tokens) or tokens[index] not in attrs:
-            return None
-        keyword = tokens[index]
-        index += 1
-        value = None
-        if attrs[keyword].get("value") and not negated:
-            if index >= len(tokens):
-                return None
-            value = tokens[index]
-            index += 1
-        clauses.append((negated, keyword, value))
-    return clauses
-
-
-def within(line, allowed):
-    """Whether ``line`` sends nothing beyond the ``allowed`` lines.
-
-    Identical to an allowed line; or, for a line the CLI grammar can split, the same node
-    (path and identity) as an allowed line and every clause of it present in that line
-    (the device's own state made some clauses unnecessary). A line the grammar cannot
-    split must be identical to an allowed one.
-    """
-    if line in allowed:
-        return True
-    tokens = _tokens(line)
-    parsed = _node(tokens) if tokens else None
-    if parsed is None:
-        return False
-    node, path, rest = parsed
-    clauses = _clauses(node, rest)
-    if clauses is None:
-        return False
-    for candidate in allowed:
-        other_tokens = _tokens(candidate)
-        other = _node(other_tokens) if other_tokens else None
-        if other is None or other[0] is not node or other[1] != path:
-            continue
-        other_clauses = _clauses(node, other[2])
-        if other_clauses is not None and all(clause in other_clauses for clause in clauses):
-            return True
-    return False
 
 
 # --- the call ------------------------------------------------------------------------------
@@ -442,73 +332,79 @@ def _summary(step, **fields):
 def run(module):
     """The result of one isam_change call (see the module docstring). Raises ChangeError for
     a request refused before anything is read; returns {"failed": True, ...} after that."""
-    params = module.params
-    ops = operations(params)
-    steps, secret = plan(ops)
+    steps, secret = plan(operations(module.params))
     module.no_log_values.update(secret)
-    expected = params.get("expected_commands")
-    if expected is not None:
-        if not isinstance(expected, list) or not all(isinstance(lines, list) for lines in expected):
-            raise ChangeError("expected_commands is a list with the command lines of every step")
-        if len(expected) != len(steps):
-            raise ChangeError("expected_commands names %d steps, this change has %d" % (len(expected), len(steps)))
+    running = module.params.get("running_config")
+    if running is not None:
+        return _offline(module, steps, running)
+    if module.check_mode:
+        return _check(module, steps)
+    return _write(module, steps)
 
-    # One read per family, before anything is computed or sent.
-    reads, data = [], {}
+
+def _computed(module, steps, state_of, reads):
+    out = []
+    for step in steps:
+        try:
+            result = compute(module, step, step_have(step["resource"], state_of[step["resource"]], step["config"]))
+        except StepFailed as exc:
+            return {"failed": True, "changed": False, "msg": "%s: %s" % (step["resource"], exc), "reads": reads,
+                    "steps": out + [_summary(s, status="not_run", commands=[]) for s in steps[len(out):]]}
+        out.append(_summary(step, status="ok", commands=result["commands"], warnings=result["warnings"]))
+    return {"changed": any(step["commands"] for step in out), "steps": out, "reads": reads}
+
+
+def _offline(module, steps, running):
+    """Every step against the given state; never reads or writes the device."""
+    if not isinstance(running, dict):
+        raise ChangeError("running_config names, per family, its current configuration as gathered returns it")
+    missing = sorted(set(step["resource"] for step in steps) - set(running))
+    if missing:
+        raise ChangeError("running_config does not name %s (give [] or {} for a family without configuration)"
+                          % ", ".join(missing))
+    unknown = sorted(set(running) - set(FAMILIES))
+    if unknown:
+        raise ChangeError("running_config names unsupported families %s" % ", ".join(unknown))
+    state_of = {}
+    for resource, data in running.items():
+        if not isinstance(data, (list, dict)):
+            raise ChangeError("running_config %s: the configuration as gathered returns it (a list or a mapping)" % resource)
+        if data:
+            _params, values = _validated(resource, {"config": data, "state": "merged"})
+            module.no_log_values.update(values)
+        state_of[resource] = data or read_utils._empty(resource)
+    result = _computed(module, steps, state_of, [])
+    result["changed"] = False  # as the family modules offline: nothing was sent
+    return result
+
+
+def _check(module, steps):
+    """One read per family, then every step against it (check mode)."""
+    reads, state_of = [], {}
     for resource, config in sorted(read_requests(steps).items()):
         try:
-            data[resource] = gather(module, resource, config)
-        except Exception as exc:  # nothing has been sent: refuse the whole call
+            state_of[resource] = gather(module, resource, config)
+        except Exception as exc:  # nothing computed yet: refuse the whole call
             return {"failed": True, "changed": False, "msg": "Reading %s failed: %s" % (resource, exc),
                     "steps": [_summary(step, status="not_run", commands=[]) for step in steps], "reads": reads}
         reads.append({"resource": resource, "instances": "all" if config is None else _identities(resource, config),
                       "collected_at": _now()})
+    return _computed(module, steps, state_of, reads)
 
-    checked = []
+
+def _write(module, steps):
+    """Every step through its family's write path, in order; stop at the first failure."""
+    out, changed = [], False
     for step in steps:
         try:
-            checked.append(compute(module, step, step_have(step["resource"], data[step["resource"]], step["config"])))
-        except StepFailed as exc:
-            return {"failed": True, "changed": False, "msg": "%s: %s" % (step["resource"], exc),
-                    "steps": [_summary(s, status="not_run", commands=[]) for s in steps], "reads": reads}
-
-    if module.check_mode:
-        out = [_summary(step, status="ok", commands=result["commands"], warnings=result["warnings"])
-               for step, result in zip(steps, checked)]
-        return {"changed": any(result["commands"] for result in checked), "steps": out, "reads": reads}
-
-    if expected is not None:
-        differs = [index for index, (result, lines) in enumerate(zip(checked, expected)) if result["commands"] != lines]
-        if differs:
-            return {"failed": True, "changed": False, "differs": differs, "reads": reads,
-                    "msg": "The device is no longer where the approval saw it: steps %s differ; nothing was sent"
-                           % ", ".join(str(index) for index in differs),
-                    "steps": [_summary(step, status="not_run", commands=result["commands"])
-                              for step, result in zip(steps, checked)]}
-
-    out, changed = [], False
-    for index, step in enumerate(steps):
-        allowed = expected[index] if expected is not None else checked[index]["commands"]
-        if not allowed:
-            # Nothing approved for this step, so nothing may be sent: not read, not run.
-            out.append(_summary(step, status="ok", commands=[], changed=False))
-            continue
-        try:
-            result = write(module, step, allowed)
-        except OutsideApproval as exc:
-            out.append(_summary(step, status="failed", commands=[], outside_approval=exc.commands))
-            return _failed(steps, out, changed, reads, "%s: %s; this step sent nothing" % (step["resource"], exc))
+            result = write(module, step)
         except StepFailed as exc:
             fields = dict((key, value) for key, value in exc.fields.items()
                           if key in ("commands", "accepted", "failed_command", "pending", "failure_phase", "completion_status"))
             changed = changed or bool(exc.fields.get("changed"))
             out.append(_summary(step, status="failed", msg=str(exc), **fields))
-            return _failed(steps, out, changed, reads, "%s: %s" % (step["resource"], exc))
+            out += [_summary(s, status="not_run", commands=[]) for s in steps[len(out):]]
+            return {"failed": True, "changed": changed, "msg": "%s: %s" % (step["resource"], exc), "steps": out, "reads": []}
         changed = changed or result.pop("changed")
         out.append(_summary(step, status="ok", **result))
-    return {"changed": changed, "steps": out, "reads": reads}
-
-
-def _failed(steps, out, changed, reads, msg):
-    out = out + [_summary(step, status="not_run", commands=[]) for step in steps[len(out):]]
-    return {"failed": True, "changed": changed, "msg": msg, "steps": out, "reads": reads}
+    return {"changed": changed, "steps": out, "reads": []}

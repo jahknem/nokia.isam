@@ -130,7 +130,10 @@ the content that matters. The only difference: `config` holds several families.
   `parsed` (`isam_read` reads several families already).
 * `admin_state` alone: fixed in `isam_ethernet_onts` itself, like `isam_equipment_onts`;
   `isam_change` has no special case for any family.
-* `expected_commands` (optional, writes): see *Apply*.
+* `running_config` (offline): per family its current configuration as `gathered` returns
+  it; every family the operations name must be given (`[]`/`{}` for none). The same
+  computation as check mode, against this state instead of a read; no device access,
+  nothing sent. This replaces `rendered` for a caller that knows the target's state.
 * Several operations in one call: `operations: [{state, config}, ...]`, run in the order
   given, with one read and one result (for example the removal of named fields, then the
   new values; or, on one MSAN, the target and then the source). Each entry is exactly a
@@ -215,37 +218,22 @@ Consequences:
 * Sending the commands of the check unchanged would send creations for objects the
   device has just created itself. Whether the ISAM accepts them all is untested, so the
   module does not do it.
-* Each write step generates its commands against the state after the previous steps,
-  as today.
-* **New hard rule: a step sends only what was approved.** Before sending, the module
-  checks that every command of the step is contained in the approved commands of that
-  step: identical to an approved line, or the same CLI node (path and identity) with every
-  clause present in an approved line of that node, split by the compiled CLI grammar
-  (`config_grammar.CONFIG_GRAMMAR`). A line the grammar cannot split (a sub-node such as
-  `queue 0`, a node removal such as `configure equipment ont no interface ...`) must be
-  identical. Anything beyond the approval stops the write before that step sends anything:
-  the step `failed` with the commands outside the approval (`outside_approval`), every
-  later step `not_run`. A step with nothing approved is neither read again nor run.
-
-Flow of a write (`check_mode: false`):
-
-1. **Re-check**: as in check mode (one read). With `expected_commands` (per step the
-   command lines a caller approved) the module compares, and on any difference fails
-   before sending anything (`status: not_run` everywhere, the differing step indexes in
-   the result). The guard is generic: "write only if the device is still where I looked".
-2. **Write** step by step, each through its family's own write path, exactly as the family
-   module runs it: read the step's instances, generate, check that the commands are within
-   the approved ones of this step (the hard rule above; `run_commands` is wrapped), send
-   with the family's own `run_commands` (one command per transaction), read back and
-   verify (`verification` per step). On a failure: that step `failed` with the
-   partial-execution fields, every later step `not_run`, the module fails, `changed` is
-   true if anything was sent.
+* A write behaves like the family modules: every step runs through its family's own write
+  path (read the step's instances, send what is needed to reach the requested state, read
+  back, verify), against the device as it is after the previous steps. On a failure: that
+  step `failed` with the partial-execution fields, every later step `not_run`, `changed`
+  true if anything was sent.
+* No approval guard in the module (decided 2026-12-02). Forcing a write to send only the
+  approved lines would make the request a list of commands; then `cli_config` with those
+  lines would do, and the resource modules would not be needed on AWX. The request is the
+  wanted state; the safety is that the caller computes its preview with the same module in
+  the same collection version (offline, `running_config`) as the check on the device.
 
 First version: per write step the same reads as a family module call (before and after),
-without a module process and without the caller's helper tasks; the re-check reads once
-instead of once per step. Later, once measured: one verification read for the whole call
-instead of the after-read per step (a step whose instances a later step changes again
-then needs its own after-read, so a later step cannot make it look wrong).
+without a module process and without the caller's helper tasks. Later, once measured: one
+verification read for the whole call instead of the after-read per step (a step whose
+instances a later step changes again then needs its own after-read, so a later step
+cannot make it look wrong).
 
 ## Calls of a the caller change
 
@@ -263,12 +251,13 @@ The caller decides the behaviour per call, as with the family modules:
 
 * `ansible/noc_change_check.yaml`: per MSAN and call one `isam_change` task instead of the
   step loops; the per-step helper tasks go away; the summary comes from `result.steps`.
-  The approval check becomes `expected_commands`.
 * `ansible/filter_plugins/noc_change.py`: `_write_order`, `_split_admin_state` and
   `ADMIN_STATE_ALONE` go away. The change set's sections map onto calls: `create` →
   `merged`, `remove` and `delete` → `deleted` (already identities or named fields, the
   content contract of the family modules). Fingerprints and display stay.
-* Offline render: `rendered` and `deleted` with `running_config` through `isam_change` too.
+* Local preview (`backend/local_render.py`): `isam_change` with `running_config` (the stored
+  reads; `[]`/`{}` for the target's families) instead of `rendered` per step, from the same
+  pinned collection as AWX.
 * `collections/requirements.yml`: raise the pin to the release; regenerate the argspec
   export. AWX installs the pin on every project update; no new execution environment.
 
@@ -276,12 +265,12 @@ The caller decides the behaviour per call, as with the family modules:
 
 1. **Unit, nokia.isam** (done, `test_isam_change.py`): for a move of a synthetic ONT, the
    per-step family module calls (fake device) and `isam_change` in check mode give the
-   same commands per step, with every instance read once. Plus: a write against a device
-   that creates an entry itself (the step sends nothing for it), a device changed since
-   the approval (nothing sent), a step that would need more than approved (that step
-   sends nothing), a failed step (later steps not run), a step with nothing approved (not
-   read again), masked `no_log` values, the refusals, `within`. Open: fixtures from the
-   lab's captures, every state for every family.
+   same commands per step, with every instance read once; offline against the same state
+   gives the same commands without any device access (also through the action plugin).
+   Plus: a write against a device that creates an entry itself (that step sends nothing,
+   every step verified, a second check finds nothing to do), a failed step (later steps
+   not run), masked `no_log` values (request and given state), the refusals. Open:
+   fixtures from the lab's captures, every state for every family.
 2. **the caller playbook tests** with a fixture module in place of `isam_change`.
 3. **Live, check only, ISAM-LAB-01**: the same change set with the old playbook and the
    new one; identical lines per step; time of both.
