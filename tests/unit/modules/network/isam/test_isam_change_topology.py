@@ -9,13 +9,21 @@ Three parts:
   (ISAM-LAB-01): isam_change gets through it; the same family calls in a wrong order
   do not, so the device rules do bite.
 * Requirements on the device (to be implemented; strict xfail until then): an object a
-  step requires (its parent ONT, a VLAN, a referenced QoS profile) that is neither on the
-  device nor created by the same call refuses the call before anything is sent. The
-  contract: the result is failed, its msg names the missing object, the step that needs
-  it has status "failed" and ``missing``: [{"resource", "section", "id"}] (the
-  authoritative existence read of the object, as topology.absence._source names it);
-  nothing is written. Positive counterparts pin that the check does not refuse what the
-  device has or what the call creates first.
+  step requires (its parent ONT, a VLAN, a referenced QoS profile, the UNI's upstream
+  bandwidth) that is neither on the device nor created by an earlier step of the same
+  call. The contract, the same in check mode, offline and before a write:
+  - every requirement of every step is checked, so one check shows everything that is
+    missing at once (the list a caller can offer to add to the plan);
+  - the result is failed; ``missing`` lists every missing object once:
+    {"resource", "section", "id"} (its authoritative existence read, as
+    topology.absence._source names it), "needed_by": [{"step", "resource", "id"}] (the
+    step index and the instance that needs it) and "reason" (the rule and its evidence);
+    msg names every missing object;
+  - a step that needs a missing object has status "failed" and its own ``missing``
+    entries; in check mode and offline every other step is computed as usual (status ok,
+    its commands), in a write nothing is sent at all.
+  Positive counterparts pin that the check does not refuse what the device has or what
+  the call creates first.
 """
 import json
 import re
@@ -182,13 +190,20 @@ def test_the_same_calls_in_the_wrong_order_are_refused_by_that_device(monkeypatc
 # --- requirements on the device (to be implemented) ------------------------------------------
 
 def _missing(result):
-    return [missing for step in result.get("steps") or [] for missing in step.get("missing") or []]
+    return list(result.get("missing") or [])
 
 
 def _refused_for(result, resource, identity, device):
+    """The object is listed once in the result's missing, with the step that needs it; that
+    step failed and lists it too; nothing was written."""
     assert result.get("failed"), result
     found = [m for m in _missing(result) if m.get("resource") == resource and identity(m.get("id"))]
-    assert found, _missing(result)
+    assert len(found) == 1, _missing(result)
+    assert found[0]["needed_by"] and found[0]["reason"], found
+    for need in found[0]["needed_by"]:
+        step = result["steps"][need["step"]]
+        assert step["status"] == "failed" and step["resource"] == need["resource"], step
+        assert any(m.get("resource") == resource and identity(m.get("id")) for m in step.get("missing") or []), step
     assert device.writes == []
 
 
@@ -305,6 +320,49 @@ def test_a_profile_chain_with_a_missing_link_is_refused(monkeypatch):
     device = Device(ONT_LINES)
     result = run_change(monkeypatch, {"state": "merged", "config": config}, device)
     _refused_for(result, "qos_profiles", lambda id: id == {"profile_type": "shaper", "name": "SH_Missing"}, device)
+
+
+@NOT_YET
+def test_check_mode_shows_everything_that_is_missing_at_once(monkeypatch):
+    # Three missing objects for three steps, and a step that needs nothing: the check lists
+    # all three (each once) and still computes the independent step.
+    config = {"equipment_onts": SLOT_ONLY["equipment_onts"],                       # needs ONT 1/1/5/2/3
+              "qos_interfaces": [{"name": "ont:" + DST, "scheduler_node": "name:SN_Missing"}],   # needs the ONT and the profile
+              "ntp_onts": [{"ont_id": "1/1/5/1/3", "client_state": "on"}]}            # needs ONT 1/1/5/1/3: on the device
+    device = Device(["configure equipment ont interface 1/1/5/1/3 sw-ver-pland auto admin-state up"])
+    result = run_change(monkeypatch, {"state": "merged", "config": config}, device)
+    assert result.get("failed"), result
+    missing = dict(((m["resource"], json.dumps(m["id"], sort_keys=True)), m) for m in _missing(result))
+    assert set(missing) == {("equipment_onts", json.dumps(DST)),
+                            ("qos_profiles", json.dumps({"name": "SN_Missing", "profile_type": "scheduler-node"}, sort_keys=True))}, missing
+    # The missing ONT is needed by the slot step and the QoS step: listed once, needed twice.
+    assert sorted(need["resource"] for need in missing[("equipment_onts", json.dumps(DST))]["needed_by"]) == ["equipment_onts", "qos_interfaces"]
+    for name in (DST, "SN_Missing"):
+        assert name in result["msg"]
+    ntp = [step for step in result["steps"] if step["resource"] == "ntp_onts"]
+    assert ntp and ntp[0]["status"] == "ok" and ntp[0]["commands"], result["steps"]
+    assert device.writes == []
+
+
+@NOT_YET
+def test_a_write_with_something_missing_sends_nothing_and_lists_the_same(monkeypatch):
+    config = {"equipment_onts": SLOT_ONLY["equipment_onts"], "ntp_onts": [{"ont_id": "1/1/5/1/3", "client_state": "on"}]}
+    lines = ["configure equipment ont interface 1/1/5/1/3 sw-ver-pland auto admin-state up"]
+    checked = run_change(monkeypatch, {"state": "merged", "config": config}, Device(lines))
+    device = Device(lines)
+    written = run_change(monkeypatch, {"state": "merged", "config": config}, device, check_mode=False)
+    assert written.get("failed") and device.writes == []
+    assert _missing(written) == _missing(checked)
+    assert all(step["status"] in ("failed", "not_run") for step in written["steps"]), written["steps"]
+
+
+@NOT_YET
+def test_offline_lists_what_the_given_state_lacks(monkeypatch):
+    # the caller's local preview: the same list from the stored state, without a device.
+    from .test_isam_change import NoDevice
+    running = {"equipment_onts": {"interfaces": [], "slots": []}}
+    result = run_change(monkeypatch, {"state": "merged", "config": SLOT_ONLY, "running_config": running}, NoDevice())
+    _refused_for(result, "equipment_onts", lambda id: id == DST, Device([]))
 
 
 @NOT_YET
