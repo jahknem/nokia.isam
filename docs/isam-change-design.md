@@ -1,0 +1,262 @@
+# isam_change: one module call for a whole change (design)
+
+Status: design, not implemented. Base: `origin/main` 1b079108 (1.3.1).
+
+In one sentence: like a resource module, with `state` (merged, replaced, deleted, rendered)
+and `config`, only that `config` holds several families, each exactly as its module's
+`config`; nokia.isam hands each module its part with that state, in the order the device
+needs, and reports the commands per step.
+
+## Problem
+
+A caller that changes several resource families on one MSAN (the caller: moving or copying
+an ONT) calls one family module per write step, in the order of
+`topology/write_order.write_steps`. Its docstring says so: *"One module call cannot
+reorder another, so callers need this order."*
+
+Every step is a separate Ansible task, a separate module process and a separate device
+read of the step's instances. The same family is read again for each of its steps:
+in a move, `interfaces` has four create steps and three delete steps.
+
+Measured on ISAM-LAB-01 (the caller on a test instance, one ONT moved 1/1/5/1/9 → 1/1/5/2/9):
+
+| Job | Total | Steps | Per step |
+|---|---|---|---|
+| Check (AWX job, 2026-12-02) | 61 s playbook | 26 (14 create, 12 delete), 52 s | ≈ 2 s: module ≈ 1.3 s, the caller helper tasks ≈ 0.7 s |
+| Same check right after a project update (AWX job) | 117 s | 26 | ≈ 4 s |
+| Apply, create part (AWX job, 2026-12-01) | 123 s | 14 re-checked, then 14 written | ≈ 4 s |
+| Apply, delete part (AWX job) | 113 s | 12 re-checked, then 12 written | ≈ 4 s |
+
+For comparison: one `isam_read` call with the 12 targeted reads of the same ONTs took 7.5 s
+(≈ 0.6 s per read). The difference between 2 s and 4 s per step on different days is not
+explained yet (see *Open questions*).
+
+Some device knowledge also lives with the caller today, because no module sees the whole
+change:
+
+* the caller splits `admin_state` out of `ethernet_onts` creations into a step of its own
+  (`ADMIN_STATE_ALONE`: the ISAM refuses admin-state together with other parameters;
+  `isam_equipment_onts` already sends it alone itself since 1.3.0).
+* the caller calls `write_steps` and loops over the steps.
+
+## Goal
+
+One module, `nokia.isam.isam_change`, that behaves like the resource modules for several
+families at once: the caller gives the behaviour (`state`) and the relevant content
+(`config`, per family exactly the family module's `config`). Each family's part is handled
+by that family's module code with that state, as if the module had been called with it.
+What the module adds: the order across families, one read of the current state, one result.
+
+Not a goal:
+
+* Transactions or rollback (the ISAM has neither; unchanged).
+* Order across MSANs. "Create on every MSAN before removing a cut source on any MSAN"
+  stays with the caller (one call per MSAN and state, see *Calls of a the caller change*).
+* New device semantics. The module composes what exists: `write_steps`, the targeted
+  reads of `read.py`, the family config classes with their own execution paths
+  (`equipment_onts.run_commands`, `bridges.execute_module`), write verification.
+
+## Interface
+
+The same contract as the resource modules: `state` says what to do, `config` names only
+the content that matters. The only difference: `config` holds several families.
+
+```yaml
+# Create the target: every family at once, in the device's create order.
+- nokia.isam.isam_change:
+    state: merged
+    config:
+      equipment_onts: {interfaces: [...], slots: [...]}
+      interfaces: [...]
+      ethernet_onts: [...]
+      bridges: {port: [...]}
+      qos_interfaces: [...]
+      ani_onts: [...]
+      ntp_onts: [...]
+
+# Remove the source: an identity alone removes the whole instance, exactly as with the
+# family modules; named fields would reset only themselves.
+- nokia.isam.isam_change:
+    state: deleted
+    config:
+      equipment_onts: {interfaces: [{ont_idx: 1/1/5/1/9}]}
+      interfaces: [{name: "ont:1/1/5/1/9"}, ...]
+      ...
+```
+
+* Per family, the semantics are exactly the family module's for that state and that part of
+  `config`. Every part is validated with the family's argspec before anything is read.
+* Order: `merged`, `replaced` and `rendered` in `write_steps(create)` order, `deleted` in
+  `write_steps(delete)` order. A family with parts on several levels is called once per
+  level (`interfaces`: ONT, UNI, VLAN port); that is what `write_steps` already computes.
+* `running_config` (offline, no device): as with the family modules, here per family
+  (`{family: current config}`), for `merged` and `deleted`. `rendered` needs no device
+  either. Both together cover today's offline preview.
+* Not offered: `overridden` (it removes and creates in one family at once; across families
+  that needs both orders in one call; callers use the family modules), `gathered` and
+  `parsed` (`isam_read` reads several families already).
+* `admin_state` alone: fixed in `isam_ethernet_onts` itself, like `isam_equipment_onts`;
+  `isam_change` has no special case for any family.
+* `expected_commands` (optional, writes): see *Apply*.
+
+Result:
+
+```yaml
+changed: true
+steps:                       # one entry per write step, in execution order
+  - resource: interfaces
+    kinds: [ont]             # from write_steps
+    commands: [...]          # check mode: would be sent; otherwise: sent
+    status: ok               # ok | failed | not_run
+    accepted: [...]          # on failure: the partial-execution schema of run_commands
+    failed_command: ...
+    pending: [...]
+    verification: {verified: true, remaining_commands: []}   # writes only
+    warnings: [...]
+reads:                       # what was read, without data
+  - {resource: interfaces, section: config, ids: [...], collected_at: ...}
+```
+
+The step list has the same structure as today's step loop (same decomposition, same
+order). A caller that fingerprints each step's commands (the caller's approval) keeps working.
+The configuration is customer data; callers keep `no_log` on the task, as today.
+
+## Check mode: read once
+
+1. Validate, then compute the steps (`write_steps` for the call's state).
+2. Read set: per `(resource, section)` the union of the instance identities of every
+   step; a family outside `TARGETED_WRITES` (e.g. `qos_profiles`) whole. One targeted
+   gather per `(resource, section)` with the machinery of `read.py`, kept unredacted
+   inside the module.
+3. Per step: the family's config class with a proxy module (as `read._ReadModule`):
+   params `{config: <step config>, state}`, check mode on, and as `have` exactly the
+   read instances the step names. The existing offline path can carry this
+   (`running_config` as canonical JSON), the same path the caller render already uses for
+   deletions; or a small injected-`have` hook in `IsamResourceModule.gather_current`.
+
+Why the commands stay the same: in check mode nothing is written, so today every step
+reads the same device state again. The module reads it once. Equivalence is the first
+thing to prove (*Validation* 1 and 3), not an assumption to rely on.
+
+Expected: about one `isam_read` with roughly 12 reads (7.5 s measured) plus generating
+commands (well under 1 s), instead of 26 module calls (52 s).
+
+## Apply: the next step sees the device after the previous one
+
+What a write job sent differs from what its check showed. In every one of the 9 the caller
+writes on ISAM-LAB-01 (a test instance, jobs 234–278), between 1 and 8 steps differ
+(job 261/check 260 and job 265/check 264 shown; the others are the same pattern):
+
+| Step | Check showed (state before) | Write sent (state after the earlier steps) |
+|---|---|---|
+| create ani_onts | `configure ani ont tca-thresh 1/1/5/2/9` | nothing |
+| create interfaces (ont) | `configure interface port ont:1/1/5/2/9 admin-up link-updown-trap` | nothing |
+| create ntp_onts | `configure ntp ont 1/1/5/2/9` | nothing |
+| create ethernet_onts | `… cust-info "CUST-1" auto-detect auto` | `… cust-info "CUST-1"` |
+| create interfaces (uni) | `… admin-up user CUST-1` | `… user CUST-1` |
+| create qos_interfaces | 8 lines | 3 lines |
+| delete ethernet_onts | `… no cust-info no admin-state` | `… no cust-info` |
+
+Evidently, creating the ONT makes the device create the ANI TCA entry, the NTP ONT, the ONT
+interface (admin-up), UNI defaults and QoS queues itself. A later step then has less to
+send. In the delete phase, an earlier removal already reset `admin-state`.
+
+The write sent less than approved, never more: all 176 lines the 9 writes sent are
+contained in the approved commands of their check (per CLI node, attribute by attribute;
+a sent line can be shorter than the approved one because the module packs the attributes
+of one node into one line). Nothing outside the approval was sent.
+
+That is observed, not enforced. Today the guarantee is: the re-check right before writing
+must give exactly the approved commands (the device is where the operator saw it), and
+every step then works towards the same approved target. For a creation that can only
+shrink the commands; for a removal, a step could in principle find something new (created
+by the device or an earlier step) and remove it although nobody approved that.
+
+Consequences:
+
+* Sending the commands of the check unchanged would send creations for objects the
+  device has just created itself. Whether the ISAM accepts them all is untested, so the
+  module does not do it.
+* Each write step generates its commands against the state after the previous steps,
+  as today.
+* **New hard rule: a step sends only what was approved.** Before sending, the module
+  checks that every command of the step is contained in the approved commands of that
+  step (same CLI node, every attribute of the line present in an approved line of that
+  node). Anything beyond the approval stops the write before that step sends anything:
+  the step `failed` with the commands outside the approval, every later step `not_run`.
+
+Flow of a write (`check_mode: false`):
+
+1. **Re-check**: as in check mode (one read). With `expected_commands` (per step the
+   command lines a caller approved) the module compares, and on any difference fails
+   before sending anything (`status: not_run` everywhere, the differing step indexes in
+   the result). The guard is generic: "write only if the device is still where I looked".
+2. **Write** step by step: read the step's instances (targeted, only these; the first
+   step reuses the read of 1.), generate, check that the commands are within the
+   approved ones of this step (the hard rule above), send with the family's own `run_commands`
+   (one command per transaction). On a failure: that step `failed` with the
+   partial-execution fields, every later step `not_run`, the module fails, `changed`
+   is true if anything was sent.
+3. **Verify** once: read every instance of the call again (one read set as in 1.) and run
+   each step's `verify_write` against it. A step whose instances a later step of the
+   same call changes again (same resource and identity) is verified against its own
+   after-read instead, so a later step cannot make it look wrong.
+
+Expected per write step: one targeted read (≈ 0.6 s) plus its commands, without a module
+process, without helper tasks and without the after-read per step that netcommon makes
+today.
+
+## Calls of a the caller change
+
+The caller decides the behaviour per call, as with the family modules:
+
+* Move or cut: `merged` with the target configuration on every MSAN; then, only when every
+  MSAN's call succeeded, `deleted` with the source identities. "Create everywhere before
+  removing anywhere" stays with the caller.
+* Edit with removed fields: `deleted` naming the fields (resets only those), then `merged`
+  with the new values.
+* Check: the same calls in check mode. The steps of these calls, in this order, are
+  today's step list, so an approval maps onto the write step by step.
+
+## Changes in the caller (after a release)
+
+* `ansible/noc_change_check.yaml`: per MSAN and call one `isam_change` task instead of the
+  step loops; the per-step helper tasks go away; the summary comes from `result.steps`.
+  The approval check becomes `expected_commands`.
+* `ansible/filter_plugins/noc_change.py`: `_write_order`, `_split_admin_state` and
+  `ADMIN_STATE_ALONE` go away. The change set's sections map onto calls: `create` →
+  `merged`, `remove` and `delete` → `deleted` (already identities or named fields, the
+  content contract of the family modules). Fingerprints and display stay.
+* Offline render: `rendered` and `deleted` with `running_config` through `isam_change` too.
+* `collections/requirements.yml`: raise the pin to the release; regenerate the argspec
+  export. AWX installs the pin on every project update; no new execution environment.
+
+## Validation
+
+1. **Unit, nokia.isam**: for fixtures of a move captured on ISAM-LAB-01, today's
+   per-step module calls (mocked device) and `isam_change` in check mode give the same
+   commands per step. Plus: order, every state, partial failure, guard,
+   verification with a step touched twice.
+2. **the caller playbook tests** with a fixture module in place of `isam_change`.
+3. **Live, check only, ISAM-LAB-01**: the same change set with the old playbook and the
+   new one; identical lines per step; time of both.
+4. **Live write with restore, ISAM-LAB-01**: move and move back. Commands sent per
+   step equal those of the earlier write jobs (AWX job/405562), verification true for
+   every step.
+
+## Expected times (estimates, not measured)
+
+| | Today | With isam_change |
+|---|---|---|
+| Check of a move (playbook) | 61 s | ≈ 15–20 s (read 7.5 s + read set 7–9 s + start) |
+| Apply of a move (both parts) | ≈ 235 s | ≈ 50–60 s (re-check, 26 targeted reads, verification) |
+
+## Open questions
+
+1. Name: `isam_change`, or `isam_resources` (resource modules for several resources)?
+   (`isam_config` is taken by the action plugin's config-module path.)
+2. The guard: `expected_commands` in the module (recommended; one call), or the caller
+   compares, which needs a separate re-check call?
+3. Why a step took ≈ 2 s on 2026-12-02 but ≈ 4 s on 2026-12-01 and right after a project
+   update. Measure first (module time vs device time per step) before relying on the
+   estimates above.
