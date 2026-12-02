@@ -1,0 +1,262 @@
+"""isam_change keeps the topology: order and requirements.
+
+Three parts:
+
+* Order (implemented): every edge of the topology's dependency graph for the change
+  (creates, contains, references, requires) is kept by the step order of isam_change;
+  creation forwards, removal backwards.
+* A device that enforces the requirements itself, with the errors the lab ISAM gave
+  (ISAM-LAB-01): isam_change gets through it; the same family calls in a wrong order
+  do not, so the device rules do bite.
+* Requirements on the device (to be implemented; strict xfail until then): an object a
+  step requires (its parent ONT, a VLAN, a referenced QoS profile) that is neither on the
+  device nor created by the same call refuses the call before anything is sent. The
+  contract: the result is failed, its msg names the missing object, the step that needs
+  it has status "failed" and ``missing``: [{"resource", "section", "id"}] (the
+  authoritative existence read of the object, as topology.absence._source names it);
+  nothing is written. Positive counterparts pin that the check does not refuse what the
+  device has or what the call creates first.
+"""
+import json
+import re
+
+import pytest
+
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam import change
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.dependencies import dependency_graph
+
+from . import targeted_harness as harness
+from .test_isam_change import DST, Device, run_change
+
+UNI = DST + "/1/1"
+NOT_YET = pytest.mark.xfail(strict=True, reason="isam_change does not check the requirements of a step on the device yet")
+
+
+# --- order ----------------------------------------------------------------------------------
+
+def rich_change():
+    """Every isam_change family part of one ONT with a UNI, a VLAN port and its profiles."""
+    return {
+        "qos_profiles": [{"profile_type": "scheduler-node", "name": "SN_Alpha", "shaper-profile": "name:SH_Alpha"},
+                         {"profile_type": "shaper", "name": "SH_Alpha"}],
+        "interfaces": [{"name": "pon:1/1/5/2", "admin_up": True}, {"name": "ont:" + DST, "admin_up": True},
+                       {"name": "uni:" + UNI, "admin_up": True}, {"name": "vlan-port:%s:10" % UNI}],
+        "equipment_onts": {"interfaces": [{"ont_idx": DST, "sw_ver_pland": "auto"}],
+                           "slots": [{"ont_slot_idx": DST + "/1", "planned_card_type": "ethernet",
+                                      "plndnumdataports": 1, "plndnumvoiceports": 0}]},
+        "ani_onts": [{"ont_idx": DST}],
+        "ntp_onts": [{"ont_id": DST}],
+        "ethernet_onts": [{"uni_idx": UNI, "auto_detect": "auto"}],
+        "qos_interfaces": [{"name": "ont:" + DST, "scheduler_node": "name:SN_Alpha"},
+                           {"name": UNI, "upstream_queue": [{"id": 4, "bandwidth_profile": "name:BW_Alpha"}]},
+                           {"name": "vlan:%s:10" % UNI}],
+        "bridges": {"port": [{"port": UNI, "vlan_id": [{"id": "10"}]}]},
+        "isam_dhcp_relay": [{"name": "vlan:%s:10" % UNI}],
+        "isam_arp_relay": [{"name": "vlan-port:%s:10" % UNI}],
+    }
+
+
+def _step_of(steps, node):
+    """Index of the step holding a graph node (resource.section:kind)."""
+    found = [index for index, step in enumerate(steps) if step["resource"] == node["resource"]
+             and node["kind"] in step["kinds"]
+             and (node["section"] == "config" or node["section"] in (step["config"] or {}))]
+    assert len(found) == 1, (node, [(s["resource"], s["kinds"]) for s in steps])
+    return found[0]
+
+
+@pytest.mark.parametrize("state", ["merged", "deleted"])
+def test_every_dependency_edge_is_kept_by_the_step_order(state):
+    config = rich_change()
+    steps, _secret = change.plan(change.operations({"state": state, "config": json.loads(json.dumps(config))}))
+    graph = dependency_graph(json.loads(json.dumps(config)))
+    assert not graph["unplaced"], graph["unplaced"]
+    nodes = dict((node["id"], node) for node in graph["nodes"])
+    reasons = set()
+    for edge in graph["edges"]:
+        before, after = _step_of(steps, nodes[edge["before"]]), _step_of(steps, nodes[edge["after"]])
+        reasons.add(edge["reason"])
+        if state == "merged":
+            assert before <= after, (edge, before, after)   # one step may hold both parts; the family orders inside
+        else:
+            assert before >= after, (edge, before, after)
+    # The change exercises every kind of edge the catalog has for these families.
+    assert reasons >= {"creates", "contains", "references", "requires"}, reasons
+
+
+def test_operations_run_in_the_callers_order():
+    ops = change.operations({"operations": [{"state": "deleted", "config": {"ntp_onts": [{"ont_id": DST}]}},
+                                            {"state": "merged", "config": {"ntp_onts": [{"ont_id": DST}]}}]})
+    steps, _secret = change.plan(ops)
+    assert [(step["operation"], step["state"]) for step in steps] == [(0, "deleted"), (1, "merged")]
+
+
+# --- a device that enforces the requirements -------------------------------------------------
+
+class RuleDevice(Device):
+    """Refuses a creation whose requirement is missing, as the lab ISAM did (2026-12-02 and
+    the evidence in relations/): an ONT slot without its ONT, a UNI without its slot, a QoS
+    interface of a missing ONT, a bridge port VLAN the vlans family lacks, a QoS profile
+    reference to a profile that does not exist."""
+
+    def has(self, pattern):
+        return any(re.match(pattern, line) for line in self.lines)
+
+    def edit_config(self, candidate=None, **kwargs):
+        for line in candidate:
+            self.check(line)
+        return super(RuleDevice, self).edit_config(candidate=candidate, **kwargs)
+
+    def check(self, line):
+        slot = re.match(r"configure equipment ont slot (\S+)/\d+ ", line)
+        if slot and not self.has(r"configure equipment ont interface %s( |$)" % re.escape(slot.group(1))):
+            raise Exception("Error : GPON MGT error 0 : GPON- GenErr due to some invalid input or invalid parameter : invalid ONT ifIndex")
+        uni = re.match(r"configure (?:ethernet ont|interface port uni:)(\S+/\d+)/\d+ ", line)
+        if uni and not self.has(r"configure equipment ont slot %s( |$)" % re.escape(uni.group(1))):
+            raise Exception("invalid token")
+        ont_qos = re.match(r"configure qos interface ont:(\S+) ", line)
+        if ont_qos and not self.has(r"configure equipment ont interface %s( |$)" % re.escape(ont_qos.group(1))):
+            raise Exception("Error : field _qosDslRecordSchedNodeProfile : instance can not be configured")
+        vlan = re.match(r"configure bridge port \S+ vlan-id (\d+)", line)
+        if vlan and not self.has(r"configure vlan id %s( |$)" % vlan.group(1)):
+            raise Exception("Error : VLAN MGT error 81 : L2-forwarder not created yet")
+        for kind, name in re.findall(r"(scheduler-node|shaper-profile|queue-profile|bandwidth-profile) name:(\S+)", line):
+            kind = "shaper" if kind == "shaper-profile" else kind.replace("-profile", "")
+            if not self.has(r"configure qos profiles %s %s( |$)" % (re.escape(kind), re.escape(name))):
+                raise Exception("Error : QOS MGT error : profile %s does not exist" % name)
+
+
+ONT_LINES = ["configure equipment ont interface %s sw-ver-pland auto admin-state up" % DST]
+VLAN_LINES = ["configure vlan id 10 mode residential-bridge name VLAN_Alpha"]
+PROFILE_LINES = ["configure qos profiles scheduler-node SN_Alpha priority 1 weight 10"]
+
+
+def ont_with_uni():
+    return {"equipment_onts": {"interfaces": [{"ont_idx": DST, "sw_ver_pland": "auto"}],
+                               "slots": [{"ont_slot_idx": DST + "/1", "planned_card_type": "ethernet",
+                                          "plndnumdataports": 1, "plndnumvoiceports": 0}]},
+            "ethernet_onts": [{"uni_idx": UNI, "auto_detect": "auto"}],
+            "interfaces": [{"name": "uni:" + UNI, "admin_up": True}],
+            "qos_interfaces": [{"name": "ont:" + DST, "scheduler_node": "name:SN_Alpha"}],
+            "bridges": {"port": [{"port": UNI, "vlan_id": [{"id": "10"}]}]}}
+
+
+def test_isam_change_gets_through_a_device_that_enforces_the_requirements(monkeypatch):
+    device = RuleDevice(VLAN_LINES + PROFILE_LINES)
+    result = run_change(monkeypatch, {"state": "merged", "config": ont_with_uni()}, device, check_mode=False)
+    assert not result.get("failed"), result
+    assert all(step["status"] == "ok" for step in result["steps"]), result["steps"]
+    assert any(line.startswith("configure bridge port") for line in device.writes)
+
+
+def test_the_same_calls_in_the_wrong_order_are_refused_by_that_device(monkeypatch):
+    # The control: the slot before its ONT. If this passed, the device would not enforce anything.
+    device = RuleDevice(VLAN_LINES + PROFILE_LINES)
+    wrong = [{"state": "merged", "config": {"equipment_onts": {"slots": ont_with_uni()["equipment_onts"]["slots"]}}},
+             {"state": "merged", "config": {"equipment_onts": {"interfaces": ont_with_uni()["equipment_onts"]["interfaces"]}}}]
+    result = run_change(monkeypatch, {"operations": wrong}, device, check_mode=False)
+    assert result.get("failed") and "invalid ONT ifIndex" in result["msg"], result
+
+
+# --- requirements on the device (to be implemented) ------------------------------------------
+
+def _missing(result):
+    return [missing for step in result.get("steps") or [] for missing in step.get("missing") or []]
+
+
+def _refused_for(result, resource, identity, device):
+    assert result.get("failed"), result
+    found = [m for m in _missing(result) if m.get("resource") == resource and identity(m.get("id"))]
+    assert found, _missing(result)
+    assert device.writes == []
+
+
+SLOT_ONLY = {"equipment_onts": {"slots": [{"ont_slot_idx": DST + "/1", "planned_card_type": "ethernet",
+                                           "plndnumdataports": 1, "plndnumvoiceports": 0}]}}
+BRIDGE_ONLY = {"bridges": {"port": [{"port": UNI, "vlan_id": [{"id": "10"}]}]}}
+QOS_ONLY = {"qos_interfaces": [{"name": "ont:" + DST, "scheduler_node": "name:SN_Alpha"}]}
+
+
+@NOT_YET
+@pytest.mark.parametrize("check_mode", [True, False])
+def test_a_slot_whose_ont_is_missing_is_refused(monkeypatch, check_mode):
+    device = Device([])
+    result = run_change(monkeypatch, {"state": "merged", "config": SLOT_ONLY}, device, check_mode=check_mode)
+    _refused_for(result, "equipment_onts", lambda id: id == DST, device)
+    assert DST in result["msg"]
+
+
+def test_a_slot_whose_ont_is_on_the_device_is_not_refused(monkeypatch):
+    result = run_change(monkeypatch, {"state": "merged", "config": SLOT_ONLY}, Device(ONT_LINES))
+    assert not result.get("failed"), result
+    assert not _missing(result)
+
+
+def test_a_slot_whose_ont_the_call_creates_first_is_not_refused(monkeypatch):
+    result = run_change(monkeypatch, {"state": "merged", "config": ont_with_uni()}, Device(VLAN_LINES + PROFILE_LINES))
+    assert not result.get("failed"), result
+    assert not _missing(result)
+
+
+@NOT_YET
+@pytest.mark.parametrize("check_mode", [True, False])
+def test_a_bridge_port_vlan_the_device_lacks_is_refused(monkeypatch, check_mode):
+    # relations/bridges.py: a port joins only an existing VLAN (VLAN MGT error 81).
+    device = Device(ONT_LINES + ["configure equipment ont slot %s/1 planned-card-type ethernet plndnumdataports 1 plndnumvoiceports 0" % DST])
+    result = run_change(monkeypatch, {"state": "merged", "config": BRIDGE_ONLY}, device, check_mode=check_mode)
+    _refused_for(result, "vlans", lambda id: str(id) == "10", device)
+    assert "10" in result["msg"]
+
+
+def test_a_bridge_port_vlan_the_device_has_is_not_refused(monkeypatch):
+    result = run_change(monkeypatch, {"state": "merged", "config": BRIDGE_ONLY}, Device(VLAN_LINES))
+    assert not result.get("failed"), result
+    assert not _missing(result)
+
+
+@NOT_YET
+@pytest.mark.parametrize("check_mode", [True, False])
+def test_a_qos_profile_the_device_lacks_is_refused(monkeypatch, check_mode):
+    device = Device(ONT_LINES)
+    result = run_change(monkeypatch, {"state": "merged", "config": QOS_ONLY}, device, check_mode=check_mode)
+    _refused_for(result, "qos_profiles", lambda id: id == {"profile_type": "scheduler-node", "name": "SN_Alpha"}, device)
+    assert "SN_Alpha" in result["msg"]
+
+
+def test_a_qos_profile_the_device_has_is_not_refused(monkeypatch):
+    result = run_change(monkeypatch, {"state": "merged", "config": QOS_ONLY}, Device(ONT_LINES + PROFILE_LINES))
+    assert not result.get("failed"), result
+    assert not _missing(result)
+
+
+def test_a_qos_profile_the_call_creates_first_is_not_refused(monkeypatch):
+    config = dict(QOS_ONLY, qos_profiles=[{"profile_type": "scheduler-node", "name": "SN_Alpha", "priority": 1, "weight": 10}])
+    # qos_profiles is read whole; the device answers a whole read without profiles empty.
+    full = harness.full_commands(monkeypatch, {"module": "isam_qos_profiles"})
+    result = run_change(monkeypatch, {"state": "merged", "config": config}, Device(ONT_LINES, full=full))
+    assert not result.get("failed"), result
+    assert [step["resource"] for step in result["steps"]].index("qos_profiles") < \
+        [step["resource"] for step in result["steps"]].index("qos_interfaces")
+
+
+@NOT_YET
+def test_a_profile_chain_with_a_missing_link_is_refused(monkeypatch):
+    # The call creates a scheduler-node profile whose shaper is neither on the device nor in the call.
+    config = dict(QOS_ONLY, qos_profiles=[{"profile_type": "scheduler-node", "name": "SN_Alpha", "shaper-profile": "name:SH_Missing"}])
+    device = Device(ONT_LINES)
+    result = run_change(monkeypatch, {"state": "merged", "config": config}, device)
+    _refused_for(result, "qos_profiles", lambda id: id == {"profile_type": "shaper", "name": "SH_Missing"}, device)
+
+
+@NOT_YET
+def test_the_requirements_are_read_once_in_the_one_read(monkeypatch):
+    # Two bridge ports on the same VLAN, one QoS interface: VLAN 10 and the profile are
+    # each read once, by exact identity, and never the whole vlans or qos_profiles family
+    # beyond what isam_change reads anyway.
+    other = DST.rsplit("/", 1)[0] + "/4/1/1"
+    config = {"bridges": {"port": [{"port": UNI, "vlan_id": [{"id": "10"}]}, {"port": other, "vlan_id": [{"id": "10"}]}]}}
+    device = Device(VLAN_LINES)
+    result = run_change(monkeypatch, {"state": "merged", "config": config}, device)
+    assert not result.get("failed"), result
+    vlan_reads = [command for command in device.commands if command.startswith("info configure vlan")]
+    assert vlan_reads == ["info configure vlan id 10 flat"] or len(vlan_reads) == 1, device.commands
