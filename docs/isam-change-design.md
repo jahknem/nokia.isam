@@ -281,6 +281,17 @@ The caller decides the behaviour per call, as with the family modules:
    their offline cases are marked xfail; an identity-only `deleted` on `pon_interfaces`
    computes nothing there by its own contract (hardware resource) and is pinned as the
    equality it is. Open: fixtures from the lab's captures.
+1a. **Live, ISAM-LAB-01, 2026-12-02** (done): an ONT moved 1/1/5/1/9 -> 1/1/5/3/9 and
+   back, the caller building the change set, once with the per-step playbook and once with
+   `isam_change` (test playbook, same collection version). Check, write and a second check
+   per direction; the full read before and after identical both times. Commands per phase
+   and family identical in check and write, except ethernet_onts admin-state, which the
+   per-step playbook sent as a line of its own and `isam_change` in the UNI's line (device
+   accepted, verified). Every written step verified; the second check found nothing to do.
+   Times per direction: check 102 s of steps (per-step) vs 8 s (`isam_change`); write
+   120 s of write steps plus a 107 s re-check vs 29 s. `isam_change` stops at the first
+   failed step; the per-step playbook went on sending the later creations after the ONT
+   creation had failed (a serial number already on the target PON, GPON MGT error 225).
 2. **the caller playbook tests** with a fixture module in place of `isam_change`.
 3. **Live, check only, ISAM-LAB-01**: the same change set with the old playbook and the
    new one; identical lines per step; time of both.
