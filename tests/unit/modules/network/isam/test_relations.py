@@ -12,7 +12,9 @@ FILES = {path.stem: path for path in Path(relations.__file__).parent.glob("*.py"
 FAMILY_KEYS = {"sections", "targeted_writes", "read_scope", "source", "settings", "profile_references", "reference_fields"}
 SECTION_KEYS = {"identity", "object", "scope", "creates", "created_with", "references", "requires", "refuses", "read_only",
                 "kinds", "observable", "unique"}
-UNIQUE_SCOPES = {"pon"}  # scopes isam_change knows how to tell apart on a read
+# The scopes isam_change can tell apart on a read: a declared scope it cannot check would be
+# a rule nobody enforces.
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.change import UNIQUE_SCOPES  # noqa: E402
 
 
 def test_every_family_file_is_loaded_and_every_facts_family_has_one():

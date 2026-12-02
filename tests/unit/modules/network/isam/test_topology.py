@@ -580,9 +580,9 @@ def test_a_device_rule_that_a_field_is_unique_per_scope_is_exported():
     "unique") so a consumer (isam_change) checks them from the data, not from
     knowledge of a family. The one known today: an ONT serial once per PON."""
     entries = export_catalog()["unique"]
-    assert [entry for entry in entries if entry["resource"] == "equipment_onts"] == [
-        {"resource": "equipment_onts", "section": "interfaces", "field": "sernum", "scope": "pon",
-         "evidence": entries[0]["evidence"]}]
+    assert [dict((k, v) for k, v in entry.items() if k != "evidence") for entry in entries
+            if entry["resource"] == "equipment_onts"] == [
+        {"resource": "equipment_onts", "section": "interfaces", "field": "sernum", "scope": "pon"}]
     for entry in entries:
         assert set(entry) == {"resource", "section", "field", "scope", "evidence"}
         assert entry["evidence"], entry  # a rule without evidence does not belong in the catalog
