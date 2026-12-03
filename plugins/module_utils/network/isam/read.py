@@ -24,6 +24,7 @@ __metaclass__ = type
 import re
 import time
 
+from ansible.module_utils.connection import ConnectionError as AnsibleConnectionError
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.node_reads import resolve_sections
 
 KINDS = ("configuration", "operational")
@@ -357,7 +358,8 @@ def _gather_config(module, resource, config, sections=None):
     warnings = list(warnings) + proxy.read_warnings
     resources = facts.get("ansible_network_resources") or {}
     if resource not in resources:
-        raise _ReadFailed("unsupported_resource" if "unsupported_resource" in safe_warnings(warnings) else "missing")
+        raise _ReadFailed("unsupported_resource" if "unsupported_resource" in safe_warnings(warnings)
+                          else _gather_cause(warnings))
     return resources[resource], warnings, getattr(proxy, "_isam_read_outcomes", None), family_spec(resource)
 
 
@@ -372,8 +374,22 @@ def _gather_operational(module, resource):
     warnings = list(warnings) + proxy.read_warnings
     key = "ansible_net_%s" % resource
     if key not in facts:
-        raise _ReadFailed("unsupported_resource" if "unsupported_resource" in safe_warnings(warnings) else "missing")
+        raise _ReadFailed("unsupported_resource" if "unsupported_resource" in safe_warnings(warnings)
+                          else _gather_cause(warnings))
     return facts[key], warnings
+
+
+def _gather_cause(warnings):
+    """The failure a family read left behind when it produced nothing: a failed operational
+    subset stays in a warning that names its cause ("Unable to gather optional subset <x>:
+    <failure>", facts.get_network_legacy_facts); on a dead transport that is the timeout text,
+    and without it the read would say only "missing" and read_all could not tell a transport
+    failure from an answered error (UNANSWERING_STREAK)."""
+    for warning in warnings or ():
+        text = str(warning)
+        if text.startswith("Unable to gather"):
+            return text
+    return "missing"
 
 
 def _outcome_records(read_outcomes):
@@ -391,6 +407,81 @@ def _error_category(exc):
     return "read_failed"
 
 
+# What one read waits when the device does not answer: the command timeout of the connection
+# (~60 s by default, longer when raised). Observed 2026-12-03: an MSAN took the SSH session but
+# answered no read; all 8 reads of the call waited one by one - over 9 minutes for that one
+# MSAN while every other MSAN read in the same run was done. Reads that
+# fail on the transport are counted in a row; after this many in a row the MSAN has declared
+# itself unanswering, and the reads remaining in the call are not attempted (error
+# "not_attempted"). Two, because one timeout can also be a slow read (a large MSAN rendering
+# its QoS).
+UNANSWERING_STREAK = 2
+
+# The texts of "the device did not answer or the connection broke", each with the place it
+# comes from in the stack an ISAM read runs on (network_cli over paramiko, the isam_network_cli
+# wrapper, ansible-core's persistent-connection layer): every entry was seen there or is raised
+# by that code; a failure the MSAN ANSWERED - any CLI error, e.g. "Error : invalid token" -
+# matches none of these and never counts. Bare words (closed, refused, socket) stay out: the
+# phrases name the connection layer, so a device answer cannot be misread as transport.
+TRANSPORT_MESSAGE_PATTERNS = (
+    # netcommon network_cli._handle_command_timeout (network_cli.py:1624-1630)
+    "command timeout triggered",
+    # socket/connect timeouts: paramiko and the texts isam_network_cli.transient_connect_re
+    # retries on ("Connection timed out", "timed out", docs/ssh-session-failure-analysis.md)
+    "timed out",
+    "(timeout)",  # read_outcomes.error_class, in the sanitized message of a failed read
+    "(connection_error)",  # the same, connection class
+    # the persistent connection noticing it after a lost session (observed 2026-12-03)
+    "connection to the device was lost",
+    # "Unable to connect to port <n>" (paramiko, transient_connect_re) and
+    # "Unable to connect to socket <path>" (ansible-core module_utils/connection.py:140,198)
+    "unable to connect",
+    # paramiko channel.py:1196 raises socket.error("Socket is closed") when the session of a
+    # read is gone; network_cli.py:1211 and the connection helper carry paramiko texts through
+    "socket is closed",
+    # paramiko channel.py:1223 SSHException("Channel closed."), surfaced the same way; the
+    # matching ISAM text of the same session loss is the wrapper's third entry below
+    "channel closed",
+    # "CLI session closed before prompt": the ISAM text isam_network_cli.transient_connect_re
+    # retries on - the session died while the prompt was awaited
+    "cli session closed before prompt",
+    # transport teardown phrases: "Connection to <host> closed by remote host." is the device's
+    # answer when the ISAM session pool is full (docs/ssh-session-failure-analysis.md:32);
+    # netcommon's telnetlib compat raises EOFError("telnet connection closed")
+    "connection closed",
+    "closed by remote",
+    # "Error reading SSH protocol banner ... Connection reset by peer" during the banner
+    # exchange (docs/ssh-session-failure-analysis.md, transient_connect_re)
+    "reset by peer",
+    # "Connection refused" while port 22 is briefly closed (docs/ssh-session-failure-analysis.md,
+    # transient_connect_re)
+    "connection refused",
+)
+
+
+def is_transport_failure(exc):
+    """True if the read failed on the transport - the device did not answer or the connection
+    broke - rather than the MSAN answering with an error. The exception type says it for the
+    connection layer (ansible's ConnectionError); the texts above say it for failures the
+    connection plugin and the command layer raise with their own type."""
+    if isinstance(exc, AnsibleConnectionError):
+        return True
+    text = str(exc).lower()
+    return any(pattern in text for pattern in TRANSPORT_MESSAGE_PATTERNS)
+
+
+def _not_attempted(read, streak):
+    """The result of a read the call no longer sends: like a failed read it leaves the ids it
+    names unverified (neither returned nor confirmed absent), and says the MSAN did not answer."""
+    result = dict(read) if isinstance(read, dict) else {"request": read}
+    result.update({"status": "error", "error": "not_attempted",
+                   "error_detail": "not attempted: the MSAN did not answer the previous %d reads" % streak,
+                   "collected_at": _now()})
+    if isinstance(read, dict) and read.get("ids"):
+        result["unverified_ids"] = list(read["ids"])
+    return result
+
+
 def _error_detail(exc):
     """Why a read failed, short and single-line: the exception's first line, stripped,
     at most 200 characters (a device failure says it there; a whole traceback does not)."""
@@ -398,14 +489,20 @@ def _error_detail(exc):
     return text.splitlines()[0].strip()[:200] if text else None
 
 
-def read_one(module, read):
-    """The result of one read request; never raises for a device or request problem."""
+def read_one(module, read, on_outcome=None):
+    """The result of one read request; never raises for a device or request problem.
+
+    ``on_outcome`` is called with (result, exception or None) for every read that reached the
+    device - the caller of several reads uses it to notice transport failures
+    (is_transport_failure) without the exception being lost, and may raise _StopReads."""
     result = dict(read) if isinstance(read, dict) else {"request": read}
     try:
         request = normalize(read)
     except ReadRequestError as exc:
         result.update({"status": "error", "error": "invalid_request", "error_detail": _error_detail(exc),
                        "collected_at": _now()})
+        if on_outcome is not None:
+            on_outcome(result, exc)
         return result
     result.update(request)
     ids = request["ids"]
@@ -426,6 +523,8 @@ def read_one(module, read):
         detail = _error_detail(exc)
         if detail:
             result["error_detail"] = detail
+        if on_outcome is not None:
+            on_outcome(result, exc)
         return result
 
     if data in (None, "", {}, []) and request["kind"] == "configuration":
@@ -458,16 +557,56 @@ def read_one(module, read):
                     result.setdefault("dependency_gaps", []).append({"id": identity, "dependency_gap": gap})
         if outcomes and outcomes.get("parse"):
             result["parse"] = outcomes["parse"]
+    if on_outcome is not None:
+        on_outcome(result, None)
     return result
 
 
+class _StopReads(Exception):
+    """Internal: raised from read_one's on_outcome to end the loop of read_all early; it
+    carries the result of the read that made the streak complete (that read was attempted,
+    it is not a not_attempted)."""
+
+
 def read_all(module, reads):
-    """The results of every read, in request order, and an overall status."""
+    """The results of every read, in request order, and an overall status.
+
+    Two reads in a row that fail on the transport (the device did not answer:
+    is_transport_failure) declare the MSAN unanswering for this call: the reads remaining in it
+    are not attempted, each reporting error "not_attempted" without a command sent
+    (UNANSWERING_STREAK). An error the MSAN answered, and any success, reset the count."""
     from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.absence import resolve_owner_absence
 
-    results = [read_one(module, read) for read in reads or []]
-    # collected_at stays the time of the primary read; each proof carries resolved_at.
-    resolve_owner_absence(results, lambda request: read_one(module, request))
+    results = []
+    transport_failures = 0
+
+    def note(result, exc):
+        nonlocal transport_failures
+        if exc is None:
+            transport_failures = 0  # an answered read, whatever it answered
+        elif is_transport_failure(exc):
+            transport_failures += 1
+        else:
+            transport_failures = 0
+        if transport_failures >= UNANSWERING_STREAK:
+            raise _StopReads(result)
+
+    remaining = list(reads or [])
+    while remaining:
+        read, remaining = remaining[0], remaining[1:]
+        try:
+            results.append(read_one(module, read, note))
+        except _StopReads as stop:
+            results.extend(stop.args if stop.args else [_not_attempted(read, transport_failures)])
+            results.extend(_not_attempted(rest, UNANSWERING_STREAK) for rest in remaining)
+            remaining = []
+    if not any(result.get("error") == "not_attempted" for result in results):
+        # The extra reads that confirm owner absence for unverified instances (collected_at
+        # stays the time of the primary read; each proof carries resolved_at) - only while the
+        # MSAN answers at all. Once it has declared itself unanswering, these reads would wait
+        # on the same dead transport: they are not attempted either, so nothing after the stop
+        # sends a command and those instances simply stay unverified.
+        resolve_owner_absence(results, lambda request: read_one(module, request))
     statuses = set(item.get("status") for item in results)
     overall = "ok" if statuses <= {"ok"} else ("error" if statuses == {"error"} else "partial")
     return results, overall
