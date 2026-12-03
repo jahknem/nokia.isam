@@ -151,8 +151,14 @@ hosts.ini
 playbook.yml
 
 
-docs/documentsrm_models/cli_tree.json
-rm_models/cli_tree.json
+# Local development material that is not part of this repository: captured CLI help models,
+# vendor manuals, device inventories and credentials.
+/rm_models/
+/docs/nokia_docs/
+/hk.json
+/tests/inventory.ini
+/tests/netbox_inventory.yaml
+.vault_pass
 .opencode/
 opencode.jsonc
 .ansible/

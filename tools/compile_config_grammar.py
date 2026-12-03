@@ -21,7 +21,8 @@ Path/attribute rules:
     mandatory attribute (e.g. 'alarm log-sev-level <sev>').
   * '[ ... ]' groups are attributes.
 
-rm_models is not shipped; this compiled grammar is. Run after the CLI model changes:
+rm_models (captured CLI help, kept locally) is neither shipped nor part of the repository; this
+compiled grammar is. Run after the CLI model changes:
     python tools/compile_config_grammar.py
 """
 from __future__ import absolute_import, division, print_function
