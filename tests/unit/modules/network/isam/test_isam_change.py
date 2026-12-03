@@ -1,8 +1,10 @@
 """isam_change: several families of one MSAN in one call, in the device's order.
 
 The reference is what a caller does without it: one family module call per write step
-(topology write order), each reading the device itself. In check mode isam_change must
-give exactly those commands, step by step, from one read.
+(topology write order), each reading the device itself - after the previous steps were
+written, so it finds what the device created by itself with them (relations
+"created_with"). In check mode isam_change must give exactly those commands, step by step,
+from one read.
 """
 import importlib
 import json
@@ -130,13 +132,31 @@ def move(monkeypatch):
     return [{"state": "merged", "config": target}, {"state": "deleted", "config": identities(SRC)}]
 
 
+def created_by_the_device(ont):
+    """What the device creates by itself while an ONT like ont_lines() is written: with the
+    ONT its ANI TCA and NTP entries and its ont: interface, with the slot the UNI's uni:
+    interface, with a VLAN joining the bridge port its vlan-port: interface (live write
+    ISAM-LAB-01 2026-12-03; relations "created_with")."""
+    uni = ont + "/1/1"
+    return {
+        "configure equipment ont interface %s sw-ver-pland" % ont: [
+            "configure ani ont tca-thresh %s" % ont, "configure ntp ont %s" % ont,
+            "configure interface port ont:%s admin-up link-updown-trap" % ont],
+        "configure equipment ont slot %s/1 planned-card-type" % ont: ["configure interface port uni:%s admin-up" % uni],
+        "configure bridge port %s vlan-id 99" % uni: ["configure interface port vlan-port:%s:99 admin-up" % uni],
+    }
+
+
 def reference(monkeypatch, ops, lines):
-    """One family module call per write step, each on its own fresh read (check mode)."""
-    device = Device(lines)
+    """One family module call per write step, each on its own fresh read: the creating
+    operations written one after another to a device that creates entries itself, as the
+    write finds it; the removals in check mode."""
+    device = Device(lines, effects=created_by_the_device(DST))
     steps = []
     for op in ops:
         for step in write_steps(json.loads(json.dumps(op["config"])), "create" if op["state"] != "deleted" else "delete")["steps"]:
-            result = _run(monkeypatch, MODULES[step["resource"]], {"state": op["state"], "config": step["config"]}, device, True)
+            result = _run(monkeypatch, MODULES[step["resource"]], {"state": op["state"], "config": step["config"]}, device,
+                          op["state"] == "deleted")
             assert not result.get("failed"), (step, result)
             steps.append((step["resource"], result.get("commands") or []))
     return steps, device

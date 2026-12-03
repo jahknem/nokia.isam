@@ -15,6 +15,14 @@ RELATIONS = {
         # command: they exist with the slot.
         "interfaces": {
             "identity": "ont_idx", "object": "ont", "creates": True,
+            # Values the device gives an ONT it creates when the creating command does not name
+            # them (relations README "create_defaults"): it shows them in 'info configure
+            # equipment ont interface <ont> flat detail' for an ONT created without them (live
+            # write ISAM-LAB-01 2026-12-03, scratch ONTs 1/1/5/10/30 and /31; the same values
+            # the 2026-11-20 research recorded). The creating line leaves them out, on the write
+            # and in the check alike; on an existing ONT they are ordinary values.
+            "create_defaults": {"subslocid": "WILDCARD", "fec_up": "disable",
+                                "planned_us_rate": "nominal-line-rate"},
             # The device takes each ONT serial number once per PON: live write
             # ISAM-LAB-01 2026-12-02. A second ONT of a PON whose ONT already has the
             # serial, created with "... sernum <serial>", was answered "Error : GPON MGT

@@ -94,9 +94,15 @@ def export_catalog():
                 creates[spec["object"]] = {"resource": resource, "section": section}
             # Entries the device creates itself with an object, at these defaults.
             for entry in spec.get("created_with", ()):
-                created_with.append({"resource": resource, "section": section, "identity": spec["identity"],
-                                     "prefix": entry["prefix"], "object": entry["object"],
-                                     "default": deepcopy(entry["default"])})
+                row = {"resource": resource, "section": section, "identity": spec["identity"],
+                       "prefix": entry["prefix"], "object": entry["object"],
+                       "default": deepcopy(entry["default"])}
+                # Optional data (relations README): the condition a default field holds under,
+                # and how the object comes up when no section "creates" it.
+                for key in ("default_if", "created_by"):
+                    if entry.get(key):
+                        row[key] = deepcopy(entry[key])
+                created_with.append(row)
             # Sections that must be written before this one (and removed after it).
             # A need either names the target section (a section-level rule) or carries a
             # "need" (the object an instance of this section requires, as topology.needs
