@@ -10,7 +10,7 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.topology.i
 
 FILES = {path.stem: path for path in Path(relations.__file__).parent.glob("*.py") if path.name != "__init__.py"}
 FAMILY_KEYS = {"sections", "targeted_writes", "read_scope", "source", "settings", "profile_references", "reference_fields"}
-SECTION_KEYS = {"identity", "object", "scope", "creates", "created_with", "references", "requires", "refuses", "read_only",
+SECTION_KEYS = {"identity", "object", "scope", "creates", "create_defaults", "created_with", "references", "requires", "refuses", "read_only",
                 "kinds", "observable", "unique"}
 # The scopes isam_change can tell apart on a read: a declared scope it cannot check would be
 # a rule nobody enforces.
@@ -50,6 +50,7 @@ def _check_need(need, kinds, where):
 
 def test_format_is_closed_and_every_section_is_placed():
     kinds = set(export_catalog()["objects"])
+    created = set(export_catalog()["creates"])
     for name, family in FAMILIES.items():
         assert set(family) <= FAMILY_KEYS and "sections" in family, name
         for section, spec in family["sections"].items():
@@ -60,11 +61,17 @@ def test_format_is_closed_and_every_section_is_placed():
             assert spec.get("scope") in (None, "device_global", "shared_profile"), where
             if spec.get("creates"):
                 assert spec["object"] in kinds, where
+            # values a created object gets by itself: only where a command creates it
+            assert not spec.get("create_defaults") or spec.get("creates"), where
             if "kinds" in spec:
                 assert "object" in spec and spec["kinds"] and set(spec["kinds"]) <= kinds, where
             assert spec.get("observable", False) is False, where  # only ever stated to say "not observable"
             for entry in spec.get("created_with", ()):
-                assert set(entry) == {"prefix", "object", "default"} and entry["object"] in kinds, where
+                assert {"prefix", "object", "default"} <= set(entry) <= {"prefix", "object", "default", "default_if", "created_by"}, where
+                assert entry["object"] in kinds, where
+                # a condition names a field of the default; created_by only for kinds no section creates
+                assert set(entry.get("default_if") or {}) <= set(entry["default"] or {}), where
+                assert not entry.get("created_by") or entry["object"] not in created, where
                 assert entry["default"] is None or isinstance(entry["default"], dict), where
             for need in spec.get("requires", ()):
                 assert set(need) <= {"section", "kind", "for", "evidence", "need"} and need["evidence"], where

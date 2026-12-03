@@ -19,6 +19,7 @@ from ansible_collections.nokia.isam.plugins.module_utils.network.isam.common imp
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.facts import Facts
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.equipment_onts.equipment_onts import Equipment_ontsFacts
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.facts.facts_base import unwrap_response
+from ansible_collections.nokia.isam.plugins.module_utils.network.isam.relations import FAMILIES
 from ansible_collections.nokia.isam.plugins.module_utils.network.isam.rm_templates.equipment_onts import (
     INTERFACE_SUBNODES,
     LOOP_FIELDS,
@@ -64,7 +65,9 @@ class Equipment_onts(IsamResourceModule):
 
     SECRET_FIELDS = ("log_auth_pwd",)
     # Interface values the device shows for an unset field; equal to unset when comparing.
-    INTERFACE_DEFAULTS = {"subslocid": "WILDCARD"}
+    # One source: the create_defaults of the relations interfaces section (relations README) -
+    # the device gives a created ONT these when the creating line does not name them.
+    INTERFACE_DEFAULTS = FAMILIES["equipment_onts"]["sections"]["interfaces"]["create_defaults"]
     INTERFACE_FIELDS = [
         "sw_ver_pland",
         "sernum",
@@ -377,6 +380,14 @@ class Equipment_onts(IsamResourceModule):
                 if desired.get("admin_state") is not None:
                     self.addcmd(desired, "slot.admin_state")
                 continue
+            if parser_prefix == "interface" and not have and self.state in ("merged", "replaced", "rendered"):
+                # An ONT being created: the device gives it these values itself (relations
+                # "create_defaults"), so the creating line does not name them - the write,
+                # the check and the offline computation all leave them out alike. On an
+                # existing ONT (have) these values are ordinary: a differing one is set.
+                for field, value in iteritems(self.INTERFACE_DEFAULTS):
+                    if desired.get(field) is not None and desired[field] == value:
+                        desired[field] = None
             self._compare_entry(desired, have, parser_prefix, fields)
 
     @staticmethod

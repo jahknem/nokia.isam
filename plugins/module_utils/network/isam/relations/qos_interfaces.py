@@ -44,6 +44,11 @@ RELATIONS = {
                         "us_num_queue": "not-applicable", "gem_sharing": "not-applicable",
                         "mc_scheduler_node": "none", "bc_scheduler_node": "none",
                     },
+                    # The entry exists with each VLAN the call joins to the bridge port; the join
+                    # is written in bridges.port's vlan_id entries ("created_by" "join", the same
+                    # rule the interfaces relations record for the vlan-port: interface).
+                    "created_by": {"join": {"section": "bridges.port", "port": "port",
+                                            "vlan": {"from": "vlan_id", "else": "id"}}},
                 },
                 {"prefix": "pon:", "object": "pon", "default": None},
                 {"prefix": None, "object": "xdsl_line", "default": None},

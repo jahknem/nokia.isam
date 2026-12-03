@@ -355,7 +355,31 @@ class Bridges(IsamResourceModule):
             want = self._without_default_off(want, ("mac_learn_off",))
         have = self._without_default_off(have, ("mac_learn_off",))
         self.compare(parsers=PORT_PARSERS, want=want, have=have)
-        return self._defer_pvid_commands(port_start)
+        deferred = self._defer_pvid_commands(port_start)
+        if not have:
+            self._merge_into_creating_line(port_start)
+        return deferred
+
+    def _merge_into_creating_line(self, port_start):
+        """A bridge port being created needs no line of its own when it has port-level
+        settings: the first of them creates the port
+        ("configure bridge port <port> max-unicast-mac 5" was accepted and created it on
+        the live write of 2026-12-03). Without port-level settings the bare creating line
+        stays - the VLAN lines that follow need the port to exist. Deferred pvid commands
+        do not count: they move behind the PVID VLAN line, and a port must exist before
+        VLANs attach to it."""
+        commands = self.commands[port_start:]
+        bare_line = next((command for command in commands
+                          if command.startswith("configure bridge port ") and len(command.split()) == 4), None)
+        if bare_line is None:
+            return  # no bare creating line: nothing to merge
+        merged_into = next((command for command in commands
+                            if command.startswith(bare_line + " ")
+                            and " vlan-id " not in command and " pvid " not in command and " vlan-tpid" not in command),
+                           None)
+        if merged_into is None:
+            return
+        del self.commands[port_start + commands.index(bare_line)]
 
     def _defer_pvid_commands(self, start):
         port_commands = self.commands[start:]

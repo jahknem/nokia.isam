@@ -81,7 +81,8 @@ class TestIsamBridgesModule(TestIsamModule):
         result = self.execute_module(changed=False)
         self.assertEqual(result.get("rendered"), [
             "configure bridge ageing-time 300",
-            "configure bridge port 1/1/8/1",
+            # the first port-level setting creates the port: no bare creating line (live
+            # write ISAM-LAB-01 2026-12-03)
             "configure bridge port 1/1/8/1 default-priority 0 mac-learn-off",
             "configure bridge port 1/1/8/1 pvid 99",
         ])

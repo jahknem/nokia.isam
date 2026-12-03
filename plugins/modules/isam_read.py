@@ -20,6 +20,11 @@ description:
   - Every read is isolated. A read that fails, or a family the MSAN does not support,
     becomes a result with C(status=error) and the next read runs; the module itself
     only fails when it cannot run at all.
+  - Two reads in a row that fail on the transport - the MSAN did not answer (a command
+    timeout, a lost connection) - declare it unanswering for the call, and the reads
+    remaining in it are not attempted (C(status=error) with C(error=not_attempted)) and
+    leave what they name unverified. One timeout alone never stops the reads; an error
+    the MSAN answers (e.g. C(invalid token)) is an answer and resets the count.
   - A targeted read says which named instances were found (C(returned_ids)), which
     the device confirmed absent (C(confirmed_absent_ids)) and which stay unverified
     (C(unverified_ids)). Only a confirmed absence establishes that an instance does
@@ -161,13 +166,17 @@ reads:
         mapping per section when the read covers several (see read_outcomes).
       type: raw
     error:
-      description: For C(status=error), C(invalid_request), C(unsupported_resource) or C(read_failed).
+      description:
+        - For C(status=error), C(invalid_request), C(unsupported_resource), C(read_failed)
+          or C(not_attempted) - the read was not sent because the MSAN had already failed
+          two reads in a row on the transport (it did not answer).
       type: str
     error_detail:
       description:
         - For C(error=invalid_request), what is wrong with the request. For a failed
           read, the short reason of the failure — the first line of the exception,
-          stripped, at most 200 characters.
+          stripped, at most 200 characters. For C(error=not_attempted), that the MSAN
+          did not answer the previous reads.
       type: str
     collected_at:
       description: UTC time the read finished.

@@ -79,7 +79,9 @@ class TestIsamEquipmentOntsModule(TestIsamModule):
             ignore_provider_arg,
         )
         commands = [
-            "configure equipment ont interface 1/1/5/1/1 sw-ver-pland auto sernum ALCL:00000002 fec-up disable bridge-map-mode n-mp-bridge-map-filter ont-enable enable p2p-enable enable",
+            # fec-up disable is what the device gives a created ONT itself (relations
+            # create_defaults): the creating line does not name it
+            "configure equipment ont interface 1/1/5/1/1 sw-ver-pland auto sernum ALCL:00000002 bridge-map-mode n-mp-bridge-map-filter ont-enable enable p2p-enable enable",
             # admin-state is its own command: the device rejects it on the creating line
             "configure equipment ont interface 1/1/5/1/1 admin-state up",
             "configure equipment ont slot 1/1/5/1/1/1 planned-card-type ethernet plndnumdataports 1 plndnumvoiceports 0",

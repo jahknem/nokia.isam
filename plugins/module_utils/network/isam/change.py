@@ -984,15 +984,196 @@ def run(module):
     return _write(module, steps)
 
 
+# --- what the device created by itself while the call ran: relations "created_with" ------------------
+
+def _object_chain(kind, identity_value):
+    """[(kind, identity)]: the instance itself and its parents by the identity rules, up to
+    (not including) the device itself."""
+    out = [(kind, identity_value)]
+    while True:
+        parent = identity.parent_of(out[-1][0], out[-1][1])
+        if not parent or parent[0] == "msan" or parent in out:
+            return out
+        out.append(parent)
+
+
+def _section_list(data, section):
+    """The instance list of a family state (dotted section; "config": the list itself), or None."""
+    if data is None:
+        return None
+    if section == "config":
+        return data if isinstance(data, list) else None
+    for part in section.split("."):
+        data = data.get(part) if isinstance(data, dict) else None
+    return data if isinstance(data, list) else None
+
+
+def _creation_events(steps, upto, creates, decoders, state_of):
+    """{(kind, identity): {"entry", "step"}}: the objects the merged/replaced steps below
+    ``upto`` create (a relations section with "creates"), decoded from each entry's identity
+    with the topology's rules; "entry" is the config entry bringing it about. An instance the
+    state already holds is not created by the call (the step modifies it): nothing is then
+    assumed about entries the device would have created with it back then."""
+    events = {}
+    for index, step in enumerate(steps[:upto]):
+        if step["state"] == "deleted":
+            continue
+        for kind, creator in creates.items():
+            if creator["resource"] != step["resource"]:
+                continue
+            try:
+                fields = read_utils._identity_fields(creator["resource"], creator["section"])
+            except read_utils.ReadRequestError:
+                continue
+            decoder = decoders.get((creator["resource"], creator["section"]))
+            held = _section_list(state_of.get(creator["resource"]), creator["section"])
+            for item in read_utils._section_items(step["config"], creator["section"]):
+                if not isinstance(item, dict) or any(item.get(name) in (None, "") for name in fields):
+                    continue
+                value = item[fields[0]] if len(fields) == 1 else dict((name, item[name]) for name in fields)
+                if any(isinstance(held_item, dict) and all(held_item.get(name) == item[name] for name in fields)
+                       for held_item in (held or [])):
+                    continue
+                try:
+                    made_kind, made_identity = identity.decode(decoder, value)
+                except (identity.UnknownIdentity, TypeError, ValueError):
+                    continue
+                if made_kind == kind:
+                    events[(kind, made_identity)] = {"entry": item, "step": index}
+    return events
+
+
+def _attach_rules(rows):
+    """{"join" rules by target section} (relations README: "created_by" "join": the object
+    comes up with every value an entry of that section attaches)."""
+    rules = {}
+    for row in rows:
+        join = (row.get("created_by") or {}).get("join")
+        if join:
+            rules[tuple(join["section"].split(".", 1))] = join
+    return rules
+
+
+def _attach_events(steps, upto, rules):
+    """{(resource, section): [(step index, entry)]}: entries the merged/replaced steps below
+    ``upto`` write into a section some created_with entry attaches values from."""
+    out = {}
+    for index, step in enumerate(steps[:upto]):
+        if step["state"] == "deleted":
+            continue
+        for (resource, section) in rules:
+            if step["resource"] != resource:
+                continue
+            items = [item for item in read_utils._section_items(step["config"], section) if isinstance(item, dict)]
+            if items:
+                out.setdefault((resource, section), []).extend((index, item) for item in items)
+    return out
+
+
+def _attaches(join, identity_value, attached):
+    """Whether one of the attached entries names this instance's port and derived value
+    ("vlan" is a "requires" "need" of the "from" form)."""
+    records = attached.get(tuple(join["section"].split(".", 1)), ())
+    for _index, item in records:
+        port = item.get(join["port"])
+        if port is None or not isinstance(identity_value, tuple) or len(identity_value) != 3 \
+                or str(port) != str(identity_value[1]):
+            continue
+        if any(str(identity_value[2]) == str(value) for value in derived_targets(join["vlan"], item)):
+            return True
+    return False
+
+
+def _default_fields(row, kind, identity_value, created):
+    """The fields of a "created_with" default the device really brings: a field with a
+    "default_if" condition only when the creating step of the condition object in the
+    instance's parent chain proves it (relations README: "default_if")."""
+    values = deepcopy(row["default"])
+    for name, need in (row.get("default_if") or {}).items():
+        if name not in values:
+            continue
+        holder = next((created[(need["object"], current)] for k, current in _object_chain(kind, identity_value)
+                       if k == need["object"] and (need["object"], current) in created), None)
+        if holder is None or holder["entry"].get(need["field"]) != need["value"]:
+            values.pop(name)
+    return values
+
+
+def _apply_created_with(live, steps, upto, catalog):
+    """The entries the device has created by itself when step ``upto`` runs, into the state
+    the computations read: a step below ``upto`` created the object they come with (relations
+    "created_with"; a kind no section "creates" comes up as the entry's "created_by" says -
+    with its topology parent, or with a value an earlier step attaches). Never invented
+    values: an entry whose default is not recorded (None) is never assumed, and a conditional
+    default field only counts when the creating step's config meets its condition. This is
+    what the write finds on the device at that point - the check and the offline computation
+    see the device before anything ran, so the state is carried forward here (family
+    knowledge stays in the relations files, the catalog supplies it as data)."""
+    decoders = {(binding["resource"], binding["section"]): binding["decoder"] for binding in catalog["bindings"]}
+    rows = catalog["created_with"]
+    created = _creation_events(steps, upto, catalog["creates"], decoders, live)
+    attached = _attach_events(steps, upto, _attach_rules(rows))
+    if not created and not attached:
+        return
+    for row in rows:
+        if row["default"] is None:
+            continue  # the values the device brings are not recorded: nothing may be assumed
+        decoder = decoders.get((row["resource"], row["section"]))
+        fields = row["identity"] if isinstance(row["identity"], list) else [row["identity"]]
+        target = _section_list(live.get(row["resource"]), row["section"])
+        if target is None:
+            continue  # this call's state does not hold that instance list
+        for step in steps:
+            if step["state"] == "deleted" or step["resource"] != row["resource"]:
+                continue
+            for item in read_utils._section_items(step["config"], row["section"]):
+                if not isinstance(item, dict) or any(item.get(name) in (None, "") for name in fields):
+                    continue
+                identity_value = item[fields[0]] if len(fields) == 1 else dict((name, item[name]) for name in fields)
+                prefix = row["prefix"]
+                if prefix is not None and not (isinstance(identity_value, str) and identity_value.startswith(prefix)):
+                    continue
+                try:
+                    kind, instance = identity.decode(decoder, identity_value)
+                except (identity.UnknownIdentity, TypeError, ValueError):
+                    continue
+                if kind != row["object"]:
+                    continue
+                record = created.get((kind, instance))
+                if record is None:
+                    by = row.get("created_by") or {}
+                    if by.get("parent_created"):
+                        record = next((created[parent] for parent in _object_chain(kind, instance)[1:]
+                                       if parent in created), None)
+                    if record is None and by.get("join") and _attaches(by["join"], instance, attached):
+                        record = {}  # the object comes up with the attached value itself
+                if record is None:
+                    continue
+                values = _default_fields(row, kind, instance, created)
+                entry = (dict(((fields[0], identity_value),), **values) if len(fields) == 1
+                         else dict(dict((name, item[name]) for name in fields), **values))
+                key = read_utils._key(fields, dict((name, item.get(name)) for name in fields))
+                if any(isinstance(held, dict) and all(held.get(name) is not None for name in fields)
+                       and read_utils._key(fields, held) == key for held in target):
+                    continue  # the device holds that instance already: its values win
+                target.append(entry)
+
+
 def _computed(module, steps, state_of, reads, missing=None, needing=None, warnings=None):
+    # The write runs every step against the device as it is by then, the created entries included;
+    # the check and the offline computation see the one state read before anything ran, so they
+    # carry it forward the same way (relations "created_with": what the device creates itself).
+    catalog = export_catalog()
+    live = deepcopy(state_of)
     out = []
     for index, step in enumerate(steps):
         if needing and index in needing:
             out.append(_summary(step, status="failed", commands=[], missing=needing[index],
                                 msg="%s: %s" % (step["resource"], _requirements_report(needing[index]))))
             continue
+        _apply_created_with(live, steps, index, catalog)
         try:
-            result = compute(module, step, step_have(step["resource"], state_of[step["resource"]], step["config"]))
+            result = compute(module, step, step_have(step["resource"], live[step["resource"]], step["config"]))
         except StepFailed as exc:
             result = {"failed": True, "changed": False, "msg": "%s: %s" % (step["resource"], exc), "reads": reads,
                       "steps": out + [_summary(s, status="not_run", commands=[]) for s in steps[len(out):]]}
