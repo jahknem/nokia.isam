@@ -55,15 +55,14 @@ queue attributes that have documented `no` forms are reset normally.
 
 QoS `oper-weight` and `oper-rate` appear in the CLI grammar, but the device derives
 them: on ISAM-LAB-01 setting them fails with "instance can not be modified", and
-`oper-rate` follows the scheduler-node profile (evidence in
-`rm_models/configure/qos/interface/_agent_report.json`). Queue `oper-weight` always
+`oper-rate` follows the scheduler-node profile (seen in the
+captured command help). Queue `oper-weight` always
 equals `weight` in the captures and is treated the same way (inferred, not separately
 tested). These fields are parsed for facts and never rendered, neither set nor removed.
 
-Reference: `docs/nokia_docs/21_-_QoSConfigurationCommands.pdf` (interface, queue,
-upstream-queue and ds-rem-queue grammar), `24_-_BridgeConfigurationCommands.pdf`,
-and `44_-_ONTEthernetPortConfigurationCommand.pdf`; captured command help is also
-available under `rm_models/configure/`.
+Reference: the vendor's CLI command guide, chapters on QoS (interface, queue,
+upstream-queue and ds-rem-queue grammar), bridge and ONT Ethernet port configuration.
+The vendor documentation and the captured command help are not part of this repository.
 
 ## Masked credentials
 

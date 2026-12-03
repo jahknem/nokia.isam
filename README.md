@@ -4,6 +4,10 @@ This collection is a fork of https://github.com/Qalthos/linkybook.utils which de
 
 This Ansible Collection contains modules to manage Nokia ISAM FTTN 7330 devices. The Nokia ISAM FTTN Line-up is of the Device Type MSAN. Most of the options available are for different types of OSI Layer 2 protocols. As such it is very different from other Ansible Network Collections which are specialised on routers and switches. This repository is under active development and not yet ready for production use! It is not supported by nor affiliated to Nokia in any way! Use at your own risk!
 
+Nokia, Alcatel-Lucent and ISAM are trademarks of their respective owners; they are used here only to name the devices this collection manages. The vendor's documentation is not included.
+
+> This repository was re-created on 2026-12-03 with a cleaned history. Earlier commits, tags and releases are not available.
+
 ## Available Modules
 
 For copying ONT configurations, full-entry deletion and check-mode limitations,
